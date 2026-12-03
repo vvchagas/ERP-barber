@@ -1,4 +1,4 @@
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -12,14 +12,13 @@ export default defineEventHandler(async (event) => {
   if (!isValidPromo(data.price, data.promoPrice)) {
     throw createError({ statusCode: 400, statusMessage: "O preço promocional deve ser menor que o original" });
   }
-  const plan = await prisma.subscriptionPlan.create({
-    data: {
+  const plan = await db.orm.public.SubscriptionPlan.create({
       ...data,
-      promoPrice: data.promoPrice ?? null,
+      price: String(data.price),
+      promoPrice: data.promoPrice == null ? null : String(data.promoPrice),
       promoLabel: data.promoPrice == null ? null : data.promoLabel || "PROMOÇÃO",
       servicesPerMonth: data.cutCredits + data.beardCredits,
-    },
-  });
+    });
   await createAdminNotification({
     type: "TEAM_UPDATE",
     title: "Clube VIP atualizado",

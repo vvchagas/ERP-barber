@@ -1,5 +1,6 @@
-import type { Prisma } from "../../generated/prisma/client";
-import { prisma } from "./prisma";
+import { db, type PrismaContext } from "./prisma";
+
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 type NotificationInput = {
   type:
@@ -14,19 +15,20 @@ type NotificationInput = {
     | "SECURITY_ALERT";
   title: string;
   message: string;
-  metadata?: Prisma.InputJsonValue;
+  metadata?: JsonValue;
 };
-
-type NotificationWriter = Pick<Prisma.TransactionClient, "adminNotification">;
 
 export async function createAdminNotification(
   input: NotificationInput,
-  writer: NotificationWriter = prisma,
+  writer: PrismaContext = db,
 ): Promise<void> {
-  await writer.adminNotification.create({
-    data: {
-      ...input,
-      metadata: input.metadata,
-    },
+  const metadata = input.metadata === undefined
+    ? undefined
+    : JSON.parse(JSON.stringify(input.metadata)) as JsonValue;
+  await writer.orm.public.AdminNotification.create({
+    type: input.type,
+    title: input.title,
+    message: input.message,
+    metadata,
   });
 }

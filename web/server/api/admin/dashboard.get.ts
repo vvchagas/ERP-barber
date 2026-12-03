@@ -1,4 +1,4 @@
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { requireManagerSession } from "../../utils/adminSession";
 import { writeAccessLog } from "../../utils/accessLog";
 
@@ -6,17 +6,9 @@ export default defineEventHandler(async (event) => {
   await requireManagerSession(event);
   await writeAccessLog(event, true, "dashboard_access", undefined);
   const [appointments, payments, commissions] = await Promise.all([
-    prisma.appointment.findMany({
-      include: { barber: true, services: { include: { service: true } } },
-    }),
-    prisma.paymentTransaction.findMany({
-      where: { status: "CONFIRMADO" },
-      orderBy: { paidAt: "asc" },
-    }),
-    prisma.commissionRecord.findMany({
-      include: { barber: true },
-      orderBy: { createdAt: "desc" },
-    }),
+    db.orm.public.Appointment.include("barber").include("services", (rel) => rel.include("service")).all(),
+    db.orm.public.PaymentTransaction.where({ status: "CONFIRMADO" }).orderBy((row) => row.paidAt.asc()).all(),
+    db.orm.public.CommissionRecord.include("barber").orderBy((row) => row.createdAt.desc()).all(),
   ]);
 
   const gross = payments.reduce((sum, payment) => sum + Number(payment.grossAmount), 0);

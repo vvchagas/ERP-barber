@@ -13,6 +13,16 @@ npm run dev
 
 Configure NeonDB e credenciais administrativas em `.env`. Nunca versionar esse arquivo.
 
+## Prisma ORM 8
+
+`prisma/schema.prisma` é a fonte do contrato. Depois de alterar o schema, atualize os
+artefatos tipados versionados com `npm run db:generate` (`prisma contract emit`).
+O app usa o runtime PostgreSQL `@prisma/orm-postgres`; não use `prisma generate`,
+`db push` ou os comandos de migração do Prisma 7.
+
+As operações `prisma db migrate` e `npm run db:seed` acessam/escrevem no banco e
+devem ser executadas somente em um ambiente de banco aprovado.
+
 Para habilitar o login com Google, configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e
 `GOOGLE_REDIRECT_URI` no servidor. Registre no Google Cloud Console a URI exata
 `https://<domínio>/api/auth/google/callback`; se `GOOGLE_REDIRECT_URI` ficar vazio, a aplicação

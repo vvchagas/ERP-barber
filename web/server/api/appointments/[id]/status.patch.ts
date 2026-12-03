@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireBarberOrAbove } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -20,20 +20,12 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 403, statusMessage: "Barbeiros só podem concluir atendimentos próprios" });
   }
 
-  const appointment = await prisma.$transaction(async (tx) => {
-    const previous = await tx.appointment.findUnique({
-      where: { id: params.data.id },
-      select: {
-        id: true,
-        customerId: true,
-        status: true,
-        barberId: true,
-        services: { select: { unitPrice: true, quantity: true } },
-        barber: { select: { name: true, commissionRate: true } },
-        customer: { select: { id: true, name: true } },
-      },
-    });
+  const appointment = await db.transaction(async (tx) => {
+    const previous = await tx.orm.public.Appointment.whereUnique({ id: params.data.id }).select("id", "customerId", "status", "barberId").include("services", (rel) => rel.select("unitPrice", "quantity")).include("barber", (rel) => rel.select("name", "commissionRate")).include("customer", (rel) => rel.select("id", "name")).first();
     if (!previous) throw createError({ statusCode: 404, statusMessage: "Agendamento não encontrado" });
+    if (!previous.customer || !previous.barber) {
+      throw createError({ statusCode: 409, statusMessage: "Os dados de cliente ou barbeiro do agendamento não estão disponíveis" });
+    }
     if (staff.role === "BARBER" && (
       previous.barberId !== staff.barberId
       || (previous.status !== "AGENDADO" && previous.status !== "EM_ATENDIMENTO")
@@ -41,11 +33,8 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 403, statusMessage: "Atendimento não pertence a este barbeiro" });
     }
 
-    const updated = await tx.appointment.update({
-      where: { id: previous.id },
-      data: { status: body.data.status },
-      select: { id: true, status: true },
-    });
+    const updated = await tx.orm.public.Appointment.whereUnique({ id: previous.id }).select("id", "status").update({ status: body.data.status });
+    if (!updated) throw createError({ statusCode: 404, statusMessage: "Agendamento não encontrado" });
     if (previous.status !== body.data.status && body.data.status === "CANCELADO") {
       await createAdminNotification({
         type: "APPOINTMENT_CANCELED",
@@ -59,20 +48,16 @@ export default defineEventHandler(async (event) => {
         (sum, service) => sum + Math.round(Number(service.unitPrice) * 100) * service.quantity,
         0,
       );
-      const existingCommission = await tx.commissionRecord.findUnique({
-        where: { appointmentId_barberId: { appointmentId: previous.id, barberId: previous.barberId } },
-      });
+      const existingCommission = await tx.orm.public.CommissionRecord.where({ appointmentId: previous.id, barberId: previous.barberId }).first();
       if (!existingCommission) {
         const rate = Number(previous.barber.commissionRate);
-        await tx.commissionRecord.create({
-          data: {
+        await tx.orm.public.CommissionRecord.create({
             appointmentId: previous.id,
             barberId: previous.barberId,
-            grossAmount: grossCents / 100,
-            commissionRate: rate,
-            commissionAmount: Math.round(grossCents * rate) / 100,
-          },
-        });
+            grossAmount: String(grossCents / 100),
+            commissionRate: String(rate),
+            commissionAmount: String(Math.round(grossCents * rate) / 100),
+          });
       }
       await createAdminNotification({
         type: "APPOINTMENT_COMPLETED",

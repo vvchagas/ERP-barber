@@ -1,6 +1,6 @@
 import type { H3Event } from "h3";
 import { getHeader, getRequestIP } from "h3";
-import { prisma } from "./prisma";
+import { db } from "./prisma";
 
 export async function writeAccessLog(
   event: H3Event,
@@ -8,13 +8,11 @@ export async function writeAccessLog(
   reason: string,
   username?: string,
 ): Promise<void> {
-  await prisma.accessLog.create({
-    data: {
+  await db.orm.public.AccessLog.create({
       ip: getRequestIP(event) || "unknown",
       userAgent: getHeader(event, "user-agent") || "unknown",
       username: username || null,
       authorized,
       reason,
-    },
-  });
+    });
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireOwnerAdminSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -9,7 +9,7 @@ export default defineEventHandler(async (event) => {
   await requireOwnerAdminSession(event);
   const parsed = barberCreateSchema.safeParse(await readBody(event));
   if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do barbeiro inválidos" });
-  const barber = await prisma.barber.create({ data: parsed.data });
+  const barber = await db.orm.public.Barber.create(parsed.data);
   await createAdminNotification({
     type: "TEAM_UPDATE",
     title: "Equipe atualizada",

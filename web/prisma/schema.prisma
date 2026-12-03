@@ -98,6 +98,7 @@ model Barber {
   phone             String?
   customerId        String?            @unique
   customer          Customer?           @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  roleInviteSelections RoleInvite[]     @relation("RoleInviteSelectedBarber")
   commissionRate    Decimal            @default(0.3000) @db.Decimal(5, 4)
   active            Boolean            @default(true)
   createdAt         DateTime           @default(now())
@@ -176,6 +177,7 @@ model Customer {
   barberProfile    Barber?
   invitesCreated   RoleInvite[]           @relation("RoleInviteCreator")
   invitesUsed      RoleInvite[]           @relation("RoleInviteRedeemer")
+  invitesRequested RoleInvite[]           @relation("RoleInviteRequester")
   pushSubscriptions PushSubscription[]
 
   @@index([subscriptionId])
@@ -186,15 +188,22 @@ model RoleInvite {
   id                  String       @id @default(cuid())
   codeHash            String       @unique
   targetRole          RoleInviteRole
+  status              String       @default("ACTIVE")
   failedAttempts      Int          @default(0)
   createdByCustomerId String
   usedByCustomerId   String?
+  requestedByCustomerId String?
+  requestedAt         DateTime?
+  selectedBarberId    String?
   createdBy           Customer     @relation("RoleInviteCreator", fields: [createdByCustomerId], references: [id], onDelete: Cascade)
   usedBy              Customer?    @relation("RoleInviteRedeemer", fields: [usedByCustomerId], references: [id], onDelete: SetNull)
+  requestedBy         Customer?    @relation("RoleInviteRequester", fields: [requestedByCustomerId], references: [id], onDelete: SetNull)
+  selectedBarber      Barber?      @relation("RoleInviteSelectedBarber", fields: [selectedBarberId], references: [id], onDelete: SetNull)
   expiresAt           DateTime
   usedAt              DateTime?
   createdAt           DateTime     @default(now())
 
+  @@index([status, targetRole, requestedAt])
   @@index([targetRole, usedAt, expiresAt])
 }
 

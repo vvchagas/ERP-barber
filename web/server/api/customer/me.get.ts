@@ -1,20 +1,12 @@
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 export default defineEventHandler(async (event) => {
   const identity = await getCustomerSessionIdentity(event);
   if (!identity) throw createError({ statusCode: 401, statusMessage: "Sessão do cliente não encontrada" });
 
-  const customer = await prisma.customer.findUnique({
-    where: { id: identity.id },
-    include: {
-      subscriptions: {
-        where: { active: true, expiresAt: { gt: new Date() } },
-        include: { plan: true },
-        orderBy: { expiresAt: "asc" },
-      },
-    },
-  });
+  const customer = await db.orm.public.Customer.whereUnique({ id: identity.id }).include("subscriptions", (rel) => rel.include("plan").where((row) => and(row.active.eq(true), row.expiresAt.gt(new Date()))).orderBy((row) => row.expiresAt.asc())).first();
   if (!customer || customer.anonymizedAt) {
     throw createError({ statusCode: 401, statusMessage: "Sessão do cliente não encontrada" });
   }

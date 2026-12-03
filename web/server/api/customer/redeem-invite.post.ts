@@ -1,13 +1,13 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { getCustomerSessionIdentity, setCustomerSessionCookie } from "../../utils/customerSession";
-import { prisma } from "../../utils/prisma";
+import { getCustomerSessionIdentity } from "../../utils/customerSession";
+import { db } from "../../utils/prisma";
 import { consumeRateLimit } from "../../utils/rateLimit";
 import { createAdminNotification } from "../../utils/adminNotifications";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const CODE_PATTERN = /^NC-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const bodySchema = z.object({ code: z.string().trim().toUpperCase().regex(CODE_PATTERN) }).strict();
-const normalizePhone = (phone: string) => phone.replace(/\D/g, "");
 
 export default defineEventHandler(async (event) => {
   const identity = await getCustomerSessionIdentity(event);
@@ -26,42 +26,31 @@ export default defineEventHandler(async (event) => {
 
   const submittedHash = createHash("sha256").update(parsed.data.code).digest();
   const codeHash = submittedHash.toString("hex");
-  const invite = await prisma.roleInvite.findUnique({
-    where: { codeHash },
-    select: { id: true, codeHash: true, targetRole: true, expiresAt: true, usedAt: true },
-  });
+  const invite = await db.orm.public.RoleInvite.where({ codeHash }).select("id", "codeHash", "targetRole", "status", "expiresAt", "usedAt").first();
   const decoded = invite ? Buffer.from(invite.codeHash, "hex") : Buffer.alloc(0);
   const compared = decoded.length === submittedHash.length ? decoded : Buffer.alloc(submittedHash.length);
   const hashMatches = timingSafeEqual(compared, submittedHash);
 
-  const result = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id" = ${identity.id} FOR UPDATE`;
+  const result = await db.transaction(async (tx) => {
+    await tx.query(tx.raw.sql`SELECT "id" FROM "Customer" WHERE "id" = ${identity.id} FOR UPDATE`
+      .returnsRow({ id: "pg/text@1" })
+      .build());
     const now = new Date();
-    const customer = await tx.customer.findUnique({
-      where: { id: identity.id },
-      select: {
-        id: true,
-        name: true,
-        phone: true,
-        role: true,
-        anonymizedAt: true,
-        inviteFailedAttempts: true,
-        inviteLockedUntil: true,
-      },
-    });
+    const customer = await tx.orm.public.Customer.whereUnique({ id: identity.id }).select("id", "name", "email", "phone", "role", "anonymizedAt", "inviteFailedAttempts", "inviteLockedUntil").first();
     if (!customer || customer.anonymizedAt) {
       throw createError({ statusCode: 401, statusMessage: "Sessão do cliente inválida." });
     }
     if (customer.inviteLockedUntil && customer.inviteLockedUntil > now) {
       throw createError({ statusCode: 429, statusMessage: "Resgates bloqueados por segurança. Tente novamente mais tarde." });
     }
-    if (customer.role === "ADMIN") {
-      throw createError({ statusCode: 403, statusMessage: "O cargo do proprietário não pode ser alterado por convite." });
+    if (customer.role !== "CUSTOMER") {
+      throw createError({ statusCode: 403, statusMessage: "Somente contas de cliente podem solicitar acesso à equipe." });
     }
 
     const validInvite = Boolean(
       invite
       && hashMatches
+      && invite.status === "ACTIVE"
       && invite.usedAt === null
       && invite.expiresAt > now
       && (invite.targetRole === "BARBER" || invite.targetRole === "MANAGER"),
@@ -71,34 +60,25 @@ export default defineEventHandler(async (event) => {
         ? 1
         : customer.inviteFailedAttempts + 1;
       const isLocked = attempts >= 3;
-      await tx.customer.update({
-        where: { id: customer.id },
-        data: {
+      await tx.orm.public.Customer.whereUnique({ id: customer.id }).update({
           inviteFailedAttempts: isLocked ? 0 : attempts,
           inviteLockedUntil: isLocked ? new Date(now.getTime() + 60 * 60 * 1000) : null,
-        },
-      });
-      if (invite) {
-        await tx.roleInvite.update({
-          where: { id: invite.id },
-          data: { failedAttempts: { increment: 1 } },
         });
+      if (invite) {
+        await tx.orm.public.RoleInvite.where({ id: invite.id }).updateAndCount((row, { fns }) => ({
+          failedAttempts: fns.raw`${row.failedAttempts} + 1`.returns("pg/int4@1"),
+        }));
       }
       if (isLocked) {
-        await tx.roleInvite.updateMany({
-          where: { usedAt: null, expiresAt: { gt: now } },
-          data: { expiresAt: now },
-        });
+        await tx.orm.public.RoleInvite.where((row) => and(row.status.eq("ACTIVE"), row.usedAt.eq(null), row.expiresAt.gt(now))).updateAndCount({ status: "REVOKED", expiresAt: now });
       }
-      await tx.accessLog.create({
-        data: {
+      await tx.orm.public.AccessLog.create({
           ip,
           userAgent: getHeader(event, "user-agent") || "unknown",
           username: customer.name,
           authorized: false,
           reason: isLocked ? "role_invite_lockout" : "role_invite_invalid",
-        },
-      });
+        });
       if (isLocked) {
         await createAdminNotification({
           type: "SECURITY_ALERT",
@@ -110,59 +90,39 @@ export default defineEventHandler(async (event) => {
       return { invalid: true, locked: isLocked };
     }
 
-    const claimed = await tx.roleInvite.updateMany({
-      where: { id: invite.id, usedAt: null, expiresAt: { gt: now } },
-      data: { usedAt: now, usedByCustomerId: customer.id },
-    });
-    if (claimed.count !== 1) {
-      throw createError({ statusCode: 409, statusMessage: "Este convite já foi resgatado." });
-    }
-
-    if (invite.targetRole === "BARBER") {
-      const alreadyLinked = await tx.barber.findUnique({
-        where: { customerId: customer.id },
-        select: { id: true },
+    const claimed = await tx.orm.public.RoleInvite.where((row) => and(row.id.eq(invite.id), row.status.eq("ACTIVE"), row.usedAt.eq(null), row.expiresAt.gt(now))).updateAndCount({
+        status: "PENDING_APPROVAL",
+        requestedByCustomerId: customer.id,
+        requestedAt: now,
+        usedAt: now,
+        usedByCustomerId: customer.id,
       });
-      if (!alreadyLinked) {
-        const phone = customer.phone;
-        if (!phone) {
-          throw createError({ statusCode: 409, statusMessage: "A conta ainda não está vinculada a um perfil de barbeiro." });
-        }
-        const candidates = await tx.barber.findMany({
-          where: { active: true, phone: { not: null }, customerId: null },
-          select: { id: true, phone: true },
-        });
-        const matchingProfiles = candidates.filter((candidate) =>
-          candidate.phone && normalizePhone(candidate.phone) === normalizePhone(phone),
-        );
-        const [profile] = matchingProfiles;
-        if (matchingProfiles.length !== 1 || !profile) {
-          throw createError({ statusCode: 409, statusMessage: "A conta ainda não está vinculada a um perfil de barbeiro." });
-        }
-        await tx.barber.update({ where: { id: profile.id }, data: { customerId: customer.id } });
-      }
+    if (claimed !== 1) {
+      throw createError({ statusCode: 409, statusMessage: "Este convite já foi usado ou está aguardando aprovação." });
     }
 
-    await tx.customer.update({
-      where: { id: customer.id },
-      data: { role: invite.targetRole, inviteFailedAttempts: 0, inviteLockedUntil: null },
-    });
-    await tx.accessLog.create({
-      data: {
+    await tx.orm.public.Customer.whereUnique({ id: customer.id }).update({ inviteFailedAttempts: 0, inviteLockedUntil: null });
+    await tx.orm.public.AccessLog.create({
         ip,
         userAgent: getHeader(event, "user-agent") || "unknown",
-        username: customer.name,
+        username: customer.email,
         authorized: true,
-        reason: `role_invite_redeemed_${invite.targetRole}`,
-      },
-    });
+        reason: `role_invite_approval_requested_${invite.targetRole}`,
+      });
     await createAdminNotification({
       type: "TEAM_UPDATE",
-      title: "Cargo de equipe ativado",
-      message: `${customer.name} ativou o cargo ${invite.targetRole}.`,
-      metadata: { customerId: customer.id, role: invite.targetRole },
+      title: "Solicitação de acesso à equipe",
+      message: `${customer.name} (${customer.email}) solicitou o cargo ${invite.targetRole} com o código ${parsed.data.code}.`,
+      metadata: {
+        customerId: customer.id,
+        customerName: customer.name,
+        customerEmail: customer.email,
+        inviteId: invite.id,
+        code: parsed.data.code,
+        requestedRole: invite.targetRole,
+      },
     }, tx);
-    return { role: invite.targetRole };
+    return { requested: true, role: invite.targetRole };
   });
 
   if ("invalid" in result) {
@@ -173,6 +133,5 @@ export default defineEventHandler(async (event) => {
         : "Convite inválido ou expirado.",
     });
   }
-  await setCustomerSessionCookie(event, { id: identity.id, role: result.role });
-  return { redeemed: true, role: result.role };
+  return { requested: true, status: "PENDING_APPROVAL", role: result.role };
 });

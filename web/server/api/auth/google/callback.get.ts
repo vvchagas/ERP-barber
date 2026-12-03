@@ -4,6 +4,7 @@ import { deleteCookie, getCookie, getQuery, sendRedirect, type H3Event } from "h
 import type { CustomerRole } from "../../../utils/customerSession";
 import { getOwnerEmail } from "../../../utils/serverConfig";
 import { getGoogleOAuthConfig } from "../../../utils/googleOAuth";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const STATE_COOKIE = "google_oauth_state";
 const VERIFIER_COOKIE = "google_oauth_verifier";
@@ -124,9 +125,9 @@ export default defineEventHandler(async (event) => {
     const email = userInfo.email.trim().toLowerCase();
     const isOwner = Boolean(getOwnerEmail(event) && email === getOwnerEmail(event));
 
-    // Import dinamico: se o Prisma falhar ao carregar, vira redirect em vez de 500.
+    // Import dinâmico: falhas ao carregar o banco viram redirect em vez de 500.
     step = "PRISMA";
-    const [{ prisma }, { createAdminNotification }, session] = await Promise.all([
+    const [{ db }, { createAdminNotification }, session] = await Promise.all([
       import("../../../utils/prisma"),
       import("../../../utils/adminNotifications"),
       import("../../../utils/customerSession"),
@@ -137,27 +138,21 @@ export default defineEventHandler(async (event) => {
     }
 
     step = "PRISMA";
-    const customer: { id: string; role: CustomerRole; name: string; isNew: boolean } = await prisma.$transaction(async (tx) => {
-      const matches = await tx.customer.findMany({
-        where: { OR: [{ googleId: userInfo.sub }, { email: { equals: email, mode: "insensitive" } }] },
-        take: 2,
-      });
+    const customer: { id: string; role: CustomerRole; name: string; isNew: boolean } = await db.transaction(async (tx) => {
+      const matches = await tx.orm.public.Customer.where((row) => or(row.googleId.eq(userInfo.sub), row.email.ilike(email))).limit(2).all();
       if (matches.length > 1) throw new Error("Conta Google bate com mais de um cliente");
       const existing = matches[0];
       if (existing?.anonymizedAt) throw new Error("Conta anonimizada nao pode ser restaurada pelo Google");
       if (existing?.googleId && existing.googleId !== userInfo.sub) throw new Error("E-mail ja vinculado a outra conta Google");
 
       if (existing) {
-        const updated = await tx.customer.update({
-          where: { id: existing.id },
-          data: {
+        const updated = await tx.orm.public.Customer.whereUnique({ id: existing.id }).select("id", "role", "name").update({
             googleId: existing.googleId ?? userInfo.sub,
             avatarUrl: existing.avatarUrl || userInfo.picture,
             ...(isOwner ? { role: "ADMIN" as const } : {}),
             ...(signupConsent ? { lgpdConsent: true, lgpdConsentAt: new Date() } : {}),
-          },
-          select: { id: true, role: true, name: true },
-        });
+          });
+        if (!updated) throw new Error("Conta Google nao encontrada para atualizacao");
         return { ...updated, isNew: false };
       }
 
@@ -165,8 +160,7 @@ export default defineEventHandler(async (event) => {
         step = "CONSENT";
         throw new Error("Criar conta com Google exige consentimento de privacidade");
       }
-      const created = await tx.customer.create({
-        data: {
+      const created = await tx.orm.public.Customer.select("id", "role", "name").create({
           name: userInfo.name || email.split("@")[0] || "Cliente Google",
           email,
           phone: null,
@@ -177,9 +171,7 @@ export default defineEventHandler(async (event) => {
           role: isOwner ? "ADMIN" : "CUSTOMER",
           lgpdConsent: true,
           lgpdConsentAt: new Date(),
-        },
-        select: { id: true, role: true, name: true },
-      });
+        });
       return { ...created, isNew: true };
     });
 

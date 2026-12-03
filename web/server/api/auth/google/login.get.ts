@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
   try {
     const config = getGoogleOAuthConfig(event);
     if (!config.clientId || !config.clientSecret) throw new Error("GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET ausentes");
-    // Import dinamico: se o Prisma falhar ao carregar, vira redirect em vez de 500.
+    // Import dinâmico: falhas ao carregar o banco viram redirect em vez de 500.
     const { hasValidCustomerSessionSecret } = await import("../../../utils/customerSession");
     if (!hasValidCustomerSessionSecret(event)) throw new Error("SESSION_SECRET ou ADMIN_SESSION_SECRET ausente ou curto");
 

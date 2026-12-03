@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { consumeRateLimit } from "../../utils/rateLimit";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
 
@@ -23,8 +23,7 @@ export default defineEventHandler(async (event) => {
   if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Assinatura de notificação inválida." });
 
   const { endpoint, keys } = parsed.data;
-  await prisma.pushSubscription.upsert({
-    where: { endpoint },
+  await db.orm.public.PushSubscription.where({ endpoint }).upsert({
     create: { customerId: identity.id, endpoint, p256dh: keys.p256dh, auth: keys.auth },
     update: { customerId: identity.id, p256dh: keys.p256dh, auth: keys.auth },
   });

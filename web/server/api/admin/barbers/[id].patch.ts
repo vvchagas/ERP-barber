@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireOwnerAdminSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -10,15 +10,8 @@ export default defineEventHandler(async (event) => {
   const id = z.string().min(1).max(191).safeParse(getRouterParam(event, "id"));
   const parsed = barberPatchSchema.safeParse(await readBody(event));
   if (!id.success || !parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do barbeiro inválidos" });
-  const barber = await prisma.barber.update({
-    where: { id: id.data },
-    data: parsed.data,
-  }).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "P2025") {
-      throw createError({ statusCode: 404, statusMessage: "Barbeiro não encontrado" });
-    }
-    throw error;
-  });
+  const barber = await db.orm.public.Barber.whereUnique({ id: id.data }).update(parsed.data);
+  if (!barber) throw createError({ statusCode: 404, statusMessage: "Barbeiro não encontrado" });
   await createAdminNotification({
     type: "TEAM_UPDATE",
     title: "Equipe atualizada",

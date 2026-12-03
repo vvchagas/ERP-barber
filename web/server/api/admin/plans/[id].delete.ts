@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -8,18 +8,18 @@ export default defineEventHandler(async (event) => {
   await requireManagerSession(event);
   const id = z.string().min(1).max(191).safeParse(getRouterParam(event, "id"));
   if (!id.success) throw createError({ statusCode: 400, statusMessage: "Plano inválido" });
-  const plan = await prisma.subscriptionPlan.findUnique({ where: { id: id.data } });
+  const plan = await db.orm.public.SubscriptionPlan.whereUnique({ id: id.data }).first();
   if (!plan) throw createError({ statusCode: 404, statusMessage: "Plano não encontrado" });
   const [customers, subscriptions, payments] = await Promise.all([
-    prisma.customer.count({ where: { subscriptionId: plan.id } }),
-    prisma.customerSubscription.count({ where: { planId: plan.id } }),
-    prisma.paymentTransaction.count({ where: { planId: plan.id } }),
+    db.orm.public.Customer.where({ subscriptionId: plan.id }).aggregate((agg) => ({ total: agg.count() })).then(({ total }) => total),
+    db.orm.public.CustomerSubscription.where({ planId: plan.id }).aggregate((agg) => ({ total: agg.count() })).then(({ total }) => total),
+    db.orm.public.PaymentTransaction.where({ planId: plan.id }).aggregate((agg) => ({ total: agg.count() })).then(({ total }) => total),
   ]);
   const archived = customers + subscriptions + payments > 0;
   if (archived) {
-    await prisma.subscriptionPlan.update({ where: { id: plan.id }, data: { active: false } });
+    await db.orm.public.SubscriptionPlan.whereUnique({ id: plan.id }).update({ active: false });
   } else {
-    await prisma.subscriptionPlan.delete({ where: { id: plan.id } });
+    await db.orm.public.SubscriptionPlan.whereUnique({ id: plan.id }).delete();
   }
   await createAdminNotification({
     type: "TEAM_UPDATE",

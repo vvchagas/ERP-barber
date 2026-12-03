@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { getStaffSession } from "../../utils/adminSession";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
 import { writeAccessLog } from "../../utils/accessLog";
 import { createAdminNotification } from "../../utils/adminNotifications";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const bodySchema = z.object({
   appointmentId: z.string().min(1).max(191).optional(),
@@ -51,18 +52,18 @@ export default defineEventHandler(async (event) => {
     ? data.installments > 1 ? 0.0399 : 0.0299
     : data.method === "DEBITO" ? 0.0199 : 0;
 
-  const payment = await prisma.$transaction(async (tx) => {
+  const payment = await db.transaction(async (tx) => {
     let gross: number;
     let barberId: string | null = null;
     let subscriptionPlan: { id: string; cutCredits: number; beardCredits: number; customerId: string } | null = null;
     let purchasePlanId: string | null = null;
     if (data.appointmentId) {
-      const appointment = await tx.appointment.findUnique({
-        where: { id: data.appointmentId },
-        include: { barber: true, customer: true, services: true },
-      });
+      const appointment = await tx.orm.public.Appointment.whereUnique({ id: data.appointmentId }).include("barber").include("customer").include("services").first();
       if (!appointment) {
         throw createError({ statusCode: 404, statusMessage: "Agendamento não encontrado" });
+      }
+      if (!appointment.barber || !appointment.customer) {
+        throw createError({ statusCode: 409, statusMessage: "Os dados de cliente ou barbeiro do agendamento não estão disponíveis" });
       }
       if (isBarber && appointment.barberId !== staff?.barberId) {
         throw createError({ statusCode: 403, statusMessage: "Comanda não pertence a este barbeiro." });
@@ -73,21 +74,12 @@ export default defineEventHandler(async (event) => {
       if (appointment.status === "FALTOU" || appointment.status === "CANCELADO") {
         throw createError({ statusCode: 409, statusMessage: "Status não permite pagamento" });
       }
-      const existingPayment = await tx.paymentTransaction.findFirst({
-        where: {
-          appointmentId: appointment.id,
-          status: { in: ["PENDENTE", "CONFIRMADO"] },
-        },
-        select: { id: true, status: true },
-      });
+      const existingPayment = await tx.orm.public.PaymentTransaction.where((row) => and(row.appointmentId.eq(appointment.id), row.status.in(["PENDENTE", "CONFIRMADO"]))).select("id", "status").first();
       if (existingPayment) {
         throw createError({ statusCode: 409, statusMessage: "Este agendamento já possui um pagamento em aberto ou confirmado" });
       }
       const serviceIds = [...new Set(appointment.services.map((item) => item.serviceId))];
-      const services = await tx.service.findMany({
-        where: { id: { in: serviceIds }, active: true },
-        select: { id: true, price: true, promoPrice: true },
-      });
+      const services = await tx.orm.public.Service.where((row) => and(row.id.in(serviceIds), row.active.eq(true))).select("id", "price", "promoPrice").all();
       if (services.length !== serviceIds.length) {
         throw createError({ statusCode: 409, statusMessage: "Um serviço desta comanda não está disponível" });
       }
@@ -101,10 +93,7 @@ export default defineEventHandler(async (event) => {
       gross = grossCents / 100;
       barberId = appointment.barberId;
     } else if (data.serviceIds) {
-      const services = await tx.service.findMany({
-        where: { id: { in: [...new Set(data.serviceIds)] }, active: true },
-        select: { id: true, price: true, promoPrice: true },
-      });
+      const services = await tx.orm.public.Service.where((row) => and(row.id.in([...new Set(data.serviceIds)]), row.active.eq(true))).select("id", "price", "promoPrice").all();
       if (services.length !== new Set(data.serviceIds).size) {
         throw createError({ statusCode: 400, statusMessage: "Um ou mais serviços não estão disponíveis" });
       }
@@ -117,28 +106,18 @@ export default defineEventHandler(async (event) => {
       if (!customerIdentity) {
         throw createError({ statusCode: 403, statusMessage: "Plano requer uma sessão válida do cliente" });
       }
-      const plan = await tx.subscriptionPlan.findFirst({
-        where: { id: data.planId, active: true },
-        select: { id: true, price: true, promoPrice: true, cutCredits: true, beardCredits: true },
-      });
+      const plan = await tx.orm.public.SubscriptionPlan.where({ id: data.planId, active: true }).select("id", "price", "promoPrice", "cutCredits", "beardCredits").first();
       if (!plan) {
         throw createError({ statusCode: 404, statusMessage: "Plano não encontrado" });
       }
       const originalCents = Math.round(Number(plan.price) * 100);
       const promoCents = plan.promoPrice === null ? null : Math.round(Number(plan.promoPrice) * 100);
       gross = (promoCents !== null && promoCents < originalCents ? promoCents : originalCents) / 100;
-      const customer = await tx.customer.findUnique({ where: { id: customerIdentity.id } });
+      const customer = await tx.orm.public.Customer.whereUnique({ id: customerIdentity.id }).first();
       if (!customer) {
         throw createError({ statusCode: 404, statusMessage: "Cliente não encontrado" });
       }
-      const activeSubscription = await tx.customerSubscription.findFirst({
-        where: {
-          customerId: customer.id,
-          active: true,
-          expiresAt: { gt: new Date() },
-        },
-        select: { id: true },
-      });
+      const activeSubscription = await tx.orm.public.CustomerSubscription.where((row) => and(row.customerId.eq(customer.id), row.active.eq(true), row.expiresAt.gt(new Date()))).select("id").first();
       if (activeSubscription) {
         throw createError({ statusCode: 409, statusMessage: "Você já possui uma assinatura ativa" });
       }
@@ -170,46 +149,36 @@ export default defineEventHandler(async (event) => {
     const paymentStatus = canOperateCash
       ? data.method === "PIX" && data.timing === "PRESENCIAL_BALCAO" ? "PENDENTE" : "CONFIRMADO"
       : "PENDENTE";
-    const payment = await tx.paymentTransaction.create({
-      data: {
+    const payment = await tx.orm.public.PaymentTransaction.create({
         appointmentId: data.appointmentId,
         planId: purchasePlanId,
         method: data.method,
         status: paymentStatus,
         timing: data.timing,
-        grossAmount: gross,
-        feeAmount,
-        netAmount,
+        grossAmount: String(gross),
+        feeAmount: String(feeAmount),
+        netAmount: String(netAmount),
         installments: data.installments,
-        amountReceived,
-        changeGiven,
+        amountReceived: String(amountReceived),
+        changeGiven: String(changeGiven),
         pixKey: data.pixKey,
         cardAuthorization: data.cardAuthorization,
         gatewayProvider: data.gatewayProvider,
         gatewayTransactionId: data.gatewayTransactionId,
         paidAt: paymentStatus === "CONFIRMADO" ? new Date() : null,
-      },
-    });
+      });
 
     if (subscriptionPlan && payment.status === "CONFIRMADO") {
-      await tx.customerSubscription.updateMany({
-        where: { customerId: subscriptionPlan.customerId, active: true },
-        data: { active: false },
-      });
-      await tx.customerSubscription.create({
-        data: {
+      await tx.orm.public.CustomerSubscription.where({ customerId: subscriptionPlan.customerId, active: true }).updateAndCount({ active: false });
+      await tx.orm.public.CustomerSubscription.create({
           customerId: subscriptionPlan.customerId,
           planId: subscriptionPlan.id,
           remainingCredits: subscriptionPlan.cutCredits + subscriptionPlan.beardCredits,
           startsAt: new Date(),
           expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
           active: true,
-        },
-      });
-      await tx.customer.update({
-        where: { id: subscriptionPlan.customerId },
-        data: { subscriptionId: subscriptionPlan.id },
-      });
+        });
+      await tx.orm.public.Customer.whereUnique({ id: subscriptionPlan.customerId }).update({ subscriptionId: subscriptionPlan.id });
       await createAdminNotification({
         type: "VIP_SUBSCRIBED",
         title: "Nova assinatura VIP",
@@ -219,37 +188,28 @@ export default defineEventHandler(async (event) => {
     }
 
     if (data.appointmentId && payment.status === "CONFIRMADO") {
-      const appointment = await tx.appointment.findUnique({
-        where: { id: data.appointmentId },
-        include: { barber: true, customer: true, services: true },
-      });
+      const appointment = await tx.orm.public.Appointment.whereUnique({ id: data.appointmentId }).include("barber").include("customer").include("services").first();
       if (appointment) {
+        if (!appointment.barber || !appointment.customer) {
+          throw createError({ statusCode: 409, statusMessage: "Os dados de cliente ou barbeiro do agendamento não estão disponíveis" });
+        }
         if (appointment.status !== "CONCLUIDO") {
-          await tx.appointment.update({
-            where: { id: appointment.id },
-            data: { status: "CONCLUIDO" },
-          });
+          await tx.orm.public.Appointment.whereUnique({ id: appointment.id }).update({ status: "CONCLUIDO" });
         }
 
-        const existingCommission = await tx.commissionRecord.findUnique({
-          where: {
-            appointmentId_barberId: {
+        const existingCommission = await tx.orm.public.CommissionRecord.where({
               appointmentId: appointment.id,
               barberId: appointment.barberId,
-            },
-          },
-        });
+            }).first();
         if (!existingCommission) {
           const rate = Number(appointment.barber.commissionRate);
-          await tx.commissionRecord.create({
-            data: {
+          await tx.orm.public.CommissionRecord.create({
               appointmentId: appointment.id,
               barberId: appointment.barberId,
-              grossAmount: gross,
-              commissionRate: rate,
-              commissionAmount: Math.round(grossCents * rate) / 100,
-            },
-          });
+              grossAmount: String(gross),
+              commissionRate: String(rate),
+              commissionAmount: String(Math.round(grossCents * rate) / 100),
+            });
         }
         if (appointment.status !== "CONCLUIDO") {
           await createAdminNotification({
@@ -266,7 +226,11 @@ export default defineEventHandler(async (event) => {
         type: "PAYMENT_CONFIRMED",
         title: "Pagamento confirmado",
         message: `Pagamento de R$ ${gross.toFixed(2)} confirmado via ${data.method}.`,
-        metadata: { paymentId: payment.id, appointmentId: data.appointmentId, planId: purchasePlanId },
+        metadata: {
+          paymentId: payment.id,
+          ...(data.appointmentId ? { appointmentId: data.appointmentId } : {}),
+          planId: purchasePlanId,
+        },
       }, tx);
     }
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { hashPassword } from "../../utils/password";
 import { consumeRateLimit } from "../../utils/rateLimit";
 import { setCustomerSessionCookie } from "../../utils/customerSession";
@@ -35,10 +35,7 @@ export default defineEventHandler(async (event) => {
   )) {
     throw createError({ statusCode: 403, statusMessage: "Credenciais mestras invÃ¡lidas" });
   }
-  const existingEmail = await prisma.customer.findFirst({
-    where: { email: { equals: normalizedEmail, mode: "insensitive" } },
-    select: { passwordHash: true },
-  });
+  const existingEmail = await db.orm.public.Customer.where((row) => row.email.ilike(normalizedEmail)).select("passwordHash").first();
   if (existingEmail && !existingEmail.passwordHash) {
     throw createError({
       statusCode: 409,
@@ -46,14 +43,13 @@ export default defineEventHandler(async (event) => {
     });
   }
   if (existingEmail) throw createError({ statusCode: 409, statusMessage: "E-mail já cadastrado. Faça login." });
-  const existingPhone = await prisma.customer.findUnique({ where: { phone: result.data.phone }, select: { id: true } });
+  const existingPhone = await db.orm.public.Customer.where({ phone: result.data.phone }).select("id").first();
   if (existingPhone) throw createError({ statusCode: 409, statusMessage: "Já existe uma conta com este telefone" });
   const credentials = hashPassword(result.data.password);
   let createdCustomer: { id: string; phone: string | null } | null = null;
   try {
-    createdCustomer = await prisma.$transaction(async (tx) => {
-      const created = await tx.customer.create({
-        data: {
+    createdCustomer = await db.transaction(async (tx) => {
+      const created = await tx.orm.public.Customer.create({
           name: result.data.name,
           email: normalizedEmail,
           phone: result.data.phone,
@@ -62,8 +58,7 @@ export default defineEventHandler(async (event) => {
           passwordSalt: credentials.salt,
           lgpdConsent: true,
           lgpdConsentAt: new Date(),
-        },
-      });
+        });
       await createAdminNotification({
         type: "CUSTOMER_NEW",
         title: "Novo cadastro de cliente",
@@ -73,7 +68,7 @@ export default defineEventHandler(async (event) => {
       return { id: created.id, phone: created.phone };
     });
   } catch (error: unknown) {
-    if (typeof error === "object" && error && "code" in error && error.code === "P2002") {
+    if (typeof error === "object" && error && "sqlState" in error && error.sqlState === "23505") {
       throw createError({ statusCode: 409, statusMessage: "E-mail já cadastrado. Faça login." });
     }
     throw error;

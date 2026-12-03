@@ -6,5 +6,8 @@ node_modules/
 .output/
 dist/
 generated/
+!/prisma/generated/
+!/prisma/generated/contract.json
+!/prisma/generated/contract.d.ts
 .data/
 *.zip

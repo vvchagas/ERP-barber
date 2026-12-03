@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
 import { createAdminNotification } from "../../utils/adminNotifications";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const bodySchema = z.object({
   barberId: z.string().min(1).max(191),
@@ -25,18 +26,13 @@ export default defineEventHandler(async (event) => {
   }
 
   const data = result.data;
-  return prisma.$transaction(async (tx) => {
-    const barber = await tx.barber.findFirst({
-      where: { id: data.barberId, active: true },
-      select: { id: true, name: true },
-    });
+  return db.transaction(async (tx) => {
+    const barber = await tx.orm.public.Barber.where({ id: data.barberId, active: true }).select("id", "name").first();
     if (!barber) {
       throw createError({ statusCode: 404, statusMessage: "Barbeiro não disponível" });
     }
 
-    const services = await tx.service.findMany({
-      where: { id: { in: data.serviceIds }, active: true },
-    });
+    const services = await tx.orm.public.Service.where((row) => and(row.id.in(data.serviceIds), row.active.eq(true))).all();
     if (services.length !== new Set(data.serviceIds).size) {
       throw createError({ statusCode: 400, statusMessage: "Um ou mais serviços não estão disponíveis" });
     }
@@ -81,63 +77,38 @@ export default defineEventHandler(async (event) => {
     if (endHour > 19 || (endHour === 19 && endMinute > 0)) {
       throw createError({ statusCode: 400, statusMessage: "O serviço ultrapassa o horário de funcionamento" });
     }
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`appointment:barber:${data.barberId}:${start.toISOString().slice(0, 10)}`}))`;
+    await tx.query(tx.raw.sql`SELECT 1 AS locked WHERE pg_advisory_xact_lock(hashtext(${`appointment:barber:${data.barberId}:${start.toISOString().slice(0, 10)}`})) IS NULL`
+      .returnsRow({ locked: "pg/int4@1" })
+      .build());
 
-    const conflict = await tx.appointment.findFirst({
-      where: {
-        barberId: data.barberId,
-        status: { in: ["AGENDADO", "EM_ATENDIMENTO"] },
-        scheduledAt: { lt: end },
-        endsAt: { gt: start },
-      },
-      select: { id: true },
-    });
+    const conflict = await tx.orm.public.Appointment.where((row) => and(row.barberId.eq(data.barberId), row.status.in(["AGENDADO", "EM_ATENDIMENTO"]), row.scheduledAt.lt(end), row.endsAt.gt(start))).select("id").first();
     if (conflict) {
       throw createError({ statusCode: 409, statusMessage: "Este horário acabou de ser ocupado" });
     }
 
-    const customer = await tx.customer.findUnique({
-      where: { id: customerIdentity.id },
-      select: { id: true, name: true, anonymizedAt: true },
-    });
+    const customer = await tx.orm.public.Customer.whereUnique({ id: customerIdentity.id }).select("id", "name", "anonymizedAt").first();
     if (!customer || customer.anonymizedAt) {
       throw createError({ statusCode: 401, statusMessage: "Sessão do cliente inválida" });
     }
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`appointment:customer:${customer.id}`}))`;
-    const duplicateCustomerAppointment = await tx.appointment.findFirst({
-      where: {
-        customerId: customer.id,
-        status: { in: ["AGENDADO", "EM_ATENDIMENTO"] },
-        scheduledAt: { lt: end },
-        endsAt: { gt: start },
-      },
-      select: { id: true },
-    });
+    await tx.query(tx.raw.sql`SELECT 1 AS locked WHERE pg_advisory_xact_lock(hashtext(${`appointment:customer:${customer.id}`})) IS NULL`
+      .returnsRow({ locked: "pg/int4@1" })
+      .build());
+    const duplicateCustomerAppointment = await tx.orm.public.Appointment.where((row) => and(row.customerId.eq(customer.id), row.status.in(["AGENDADO", "EM_ATENDIMENTO"]), row.scheduledAt.lt(end), row.endsAt.gt(start))).select("id").first();
     if (duplicateCustomerAppointment) {
       throw createError({ statusCode: 409, statusMessage: "Você já possui um agendamento ativo neste horário" });
     }
 
     if (data.usePlanCredit) {
-      const subscription = await tx.customerSubscription.findFirst({
-        where: {
-          customerId: customer.id,
-          active: true,
-          expiresAt: { gt: new Date() },
-          remainingCredits: { gt: 0 },
-        },
-        orderBy: { expiresAt: "asc" },
-      });
+      const subscription = await tx.orm.public.CustomerSubscription.where((row) => and(row.customerId.eq(customer.id), row.active.eq(true), row.expiresAt.gt(new Date()), row.remainingCredits.gt(0))).orderBy((row) => row.expiresAt.asc()).first();
       if (!subscription) {
         throw createError({ statusCode: 409, statusMessage: "Você não possui créditos ativos para este agendamento" });
       }
-      await tx.customerSubscription.update({
-        where: { id: subscription.id },
-        data: { remainingCredits: { decrement: 1 } },
-      });
+      await tx.orm.public.CustomerSubscription.where({ id: subscription.id }).updateAndCount((row, { fns }) => ({
+        remainingCredits: fns.raw`${row.remainingCredits} - 1`.returns("pg/int4@1"),
+      }));
     }
 
-    const appointment = await tx.appointment.create({
-      data: {
+    const appointment = await tx.orm.public.Appointment.include("barber", (rel) => rel.select("name")).create({
         customerId: customer.id,
         barberId: data.barberId,
         scheduledAt: start,
@@ -145,19 +116,16 @@ export default defineEventHandler(async (event) => {
         noConversation: data.noConversation,
         notes: data.notes,
         paymentTiming: data.paymentTiming,
-        services: {
-          create: services.map((service) => ({
+        services: (relation) => relation.create(services.map((service) => ({
             serviceId: service.id,
             quantity: 1,
             unitPrice: service.promoPrice !== null
               && Math.round(Number(service.promoPrice) * 100) < Math.round(Number(service.price) * 100)
               ? service.promoPrice
               : service.price,
-          })),
-        },
-      },
-      include: { barber: { select: { name: true } } },
-    });
+          }))),
+      });
+    if (!appointment.barber) throw createError({ statusCode: 409, statusMessage: "Perfil do barbeiro indisponível" });
     await createAdminNotification({
       type: "APPOINTMENT_NEW",
       title: "Novo agendamento",

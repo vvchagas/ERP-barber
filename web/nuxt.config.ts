@@ -61,7 +61,7 @@ export default defineNuxtConfig({
 
   nitro: {
     externals: {
-      inline: ["@prisma/client-runtime-utils", "@prisma/adapter-pg", "postgres-array", "pg"],
+      inline: ["@prisma/orm-postgres", "postgres-array", "pg", "temporal-polyfill"],
     },
   },
 

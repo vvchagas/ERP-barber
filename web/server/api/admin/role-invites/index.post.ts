@@ -1,8 +1,9 @@
 import { createHash, randomInt } from "node:crypto";
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireOwnerAdmin } from "../../../utils/adminSession";
 import { consumeRateLimit } from "../../../utils/rateLimit";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const bodySchema = z.object({
@@ -26,19 +27,14 @@ export default defineEventHandler(async (event) => {
   const code = `NC-${chars.slice(0, 4).join("")}-${chars.slice(4).join("")}`;
   const codeHash = createHash("sha256").update(code).digest("hex");
   const now = new Date();
-  await prisma.$transaction(async (tx) => {
-    await tx.roleInvite.updateMany({
-      where: { createdByCustomerId: owner.id, usedAt: null, expiresAt: { gt: now } },
-      data: { expiresAt: now },
-    });
-    await tx.roleInvite.create({
-      data: {
+  await db.transaction(async (tx) => {
+    await tx.orm.public.RoleInvite.where((row) => and(row.createdByCustomerId.eq(owner.id), row.status.eq("ACTIVE"), row.usedAt.eq(null), row.expiresAt.gt(now))).updateAndCount({ status: "REVOKED", expiresAt: now });
+    await tx.orm.public.RoleInvite.create({
         codeHash,
         targetRole: parsed.data.targetRole,
         createdByCustomerId: owner.id,
         expiresAt: new Date(now.getTime() + 15 * 60 * 1000),
-      },
-    });
+      });
   });
   return { code, expiresInSeconds: 15 * 60 };
 });

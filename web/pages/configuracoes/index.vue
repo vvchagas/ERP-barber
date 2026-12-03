@@ -203,6 +203,9 @@ onMounted(async () => {
     <div class="mx-auto max-w-5xl">
       <h1 class="text-4xl font-black">Minha conta e acessibilidade</h1>
       <p v-if="!customer" class="mt-4 border-2 border-(--border-color) bg-(--bg-surface) p-4 font-bold">Entre para editar seu perfil e sincronizar preferências. As opções de acessibilidade ainda podem ser usadas neste aparelho.</p>
+      <NuxtLink to="/convite-equipe" class="mt-4 inline-flex min-h-10 items-center border-2 border-(--border-color) bg-(--bg-surface) px-3 text-sm font-black underline">
+        SOU DA EQUIPE / TENHO UM CÓDIGO
+      </NuxtLink>
       <div class="mt-6 grid gap-6">
         <section class="border-2 border-(--border-color) bg-(--bg-surface) p-5 shadow-hard">
           <h2 class="text-2xl font-black">Meu perfil</h2>

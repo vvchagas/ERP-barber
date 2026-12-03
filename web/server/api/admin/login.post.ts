@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { consumeRateLimit } from "../../utils/rateLimit";
 import { writeAccessLog } from "../../utils/accessLog";
 import { createAdminSession, hasValidAdminSessionSecret } from "../../utils/adminSession";
@@ -29,10 +29,7 @@ export default defineEventHandler(async (event) => {
 
   const identity = await getCustomerSessionIdentity(event);
   const customer = identity
-    ? await prisma.customer.findUnique({
-      where: { id: identity.id },
-      select: { id: true, email: true, role: true, anonymizedAt: true },
-    })
+    ? await db.orm.public.Customer.whereUnique({ id: identity.id }).select("id", "email", "role", "anonymizedAt").first()
     : null;
   const ownerEmail = getOwnerEmail(event);
   if (
@@ -59,7 +56,7 @@ export default defineEventHandler(async (event) => {
   }
 
   if (customer.role !== "ADMIN") {
-    await prisma.customer.update({ where: { id: customer.id }, data: { role: "ADMIN" } });
+    await db.orm.public.Customer.whereUnique({ id: customer.id }).update({ role: "ADMIN" });
   }
   await writeAccessLog(event, true, "login_success", customer.email ?? username);
   createAdminSession(event, customer.id, username, password);

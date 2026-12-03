@@ -1,95 +1,89 @@
 import "dotenv/config";
-import { PrismaClient } from "../generated/prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
-import pg from "pg";
-
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+import { db } from "../server/utils/prisma";
 
 async function main(): Promise<void> {
   const ownerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
   if (ownerEmail) {
-    await prisma.customer.updateMany({
-      where: { email: { equals: ownerEmail, mode: "insensitive" } },
-      data: { role: "ADMIN" },
-    });
+    await db.orm.public.Customer
+      .where((customer) => customer.email.ilike(ownerEmail))
+      .updateAndCount({ role: "ADMIN" });
   }
 
   await Promise.all([
-    prisma.barber.upsert({
-      where: { id: "barber-rafael" },
-      update: {
-        name: "Rafael",
-        specialty: "Cortes clássicos e fades",
-        bio: "Especialista em acabamento preciso e estilos modernos.",
-        photoUrl: "https://images.unsplash.com/photo-1599566150163-29194dcaad36?auto=format&fit=crop&w=500&q=85",
-        commissionRate: 0.30,
-        active: true,
-      },
+    db.orm.public.Barber.upsert({
+      conflictOn: { id: "barber-rafael" },
       create: {
         id: "barber-rafael",
         name: "Rafael",
         specialty: "Cortes clássicos e fades",
         bio: "Especialista em acabamento preciso e estilos modernos.",
         photoUrl: "https://images.unsplash.com/photo-1599566150163-29194dcaad36?auto=format&fit=crop&w=500&q=85",
-        commissionRate: 0.30,
+        commissionRate: "0.30",
       },
-    }),
-    prisma.barber.upsert({
-      where: { id: "barber-lucas" },
       update: {
-        name: "Lucas",
-        specialty: "Barbas e descoloração",
-        bio: "Foco em alinhamento de barba, técnicas de clareamento e contornos.",
-        photoUrl: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=500&q=85",
-        commissionRate: 0.30,
+        name: "Rafael",
+        specialty: "Cortes clássicos e fades",
+        bio: "Especialista em acabamento preciso e estilos modernos.",
+        photoUrl: "https://images.unsplash.com/photo-1599566150163-29194dcaad36?auto=format&fit=crop&w=500&q=85",
+        commissionRate: "0.30",
         active: true,
       },
+    }),
+    db.orm.public.Barber.upsert({
+      conflictOn: { id: "barber-lucas" },
       create: {
         id: "barber-lucas",
         name: "Lucas",
         specialty: "Barbas e descoloração",
         bio: "Foco em alinhamento de barba, técnicas de clareamento e contornos.",
         photoUrl: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=500&q=85",
-        commissionRate: 0.30,
+        commissionRate: "0.30",
       },
-    }),
-    prisma.barber.upsert({
-      where: { id: "barber-mateus" },
       update: {
-        name: "Mateus",
-        specialty: "Cortes infantis e atendimento familiar",
-        bio: "Atendimento paciente e acolhedor para crianças e famílias.",
-        photoUrl: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=500&q=85",
-        commissionRate: 0.30,
+        name: "Lucas",
+        specialty: "Barbas e descoloração",
+        bio: "Foco em alinhamento de barba, técnicas de clareamento e contornos.",
+        photoUrl: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=500&q=85",
+        commissionRate: "0.30",
         active: true,
       },
+    }),
+    db.orm.public.Barber.upsert({
+      conflictOn: { id: "barber-mateus" },
       create: {
         id: "barber-mateus",
         name: "Mateus",
         specialty: "Cortes infantis e atendimento familiar",
         bio: "Atendimento paciente e acolhedor para crianças e famílias.",
         photoUrl: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=500&q=85",
-        commissionRate: 0.30,
+        commissionRate: "0.30",
       },
-    }),
-    prisma.barber.upsert({
-      where: { id: "barber-andre" },
       update: {
-        name: "André",
-        specialty: "Barba tradicional e toalha quente",
-        bio: "Especialista em barba clássica, navalha e ritual de toalha quente.",
-        photoUrl: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=500&q=85",
-        commissionRate: 0.30,
+        name: "Mateus",
+        specialty: "Cortes infantis e atendimento familiar",
+        bio: "Atendimento paciente e acolhedor para crianças e famílias.",
+        photoUrl: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=500&q=85",
+        commissionRate: "0.30",
         active: true,
       },
+    }),
+    db.orm.public.Barber.upsert({
+      conflictOn: { id: "barber-andre" },
       create: {
         id: "barber-andre",
         name: "André",
         specialty: "Barba tradicional e toalha quente",
         bio: "Especialista em barba clássica, navalha e ritual de toalha quente.",
         photoUrl: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=500&q=85",
-        commissionRate: 0.30,
+        commissionRate: "0.30",
+      },
+      update: {
+        name: "André",
+        specialty: "Barba tradicional e toalha quente",
+        bio: "Especialista em barba clássica, navalha e ritual de toalha quente.",
+        photoUrl: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=500&q=85",
+        commissionRate: "0.30",
+        active: true,
       },
     }),
   ]);
@@ -104,18 +98,18 @@ async function main(): Promise<void> {
   ] as const;
 
   for (const [id, name, description, durationMin, price, promoPrice, promoLabel] of services) {
-    await prisma.service.upsert({
-      where: { id },
-      update: { name, description, durationMin, price, promoPrice, promoLabel, active: true },
+    await db.orm.public.Service.upsert({
+      conflictOn: { id },
       create: {
         id,
         name,
         description,
         durationMin,
-        price,
-        promoPrice,
+        price: String(price),
+        promoPrice: promoPrice === null ? null : String(promoPrice),
         promoLabel,
       },
+      update: { name, description, durationMin, price: String(price), promoPrice: promoPrice === null ? null : String(promoPrice), promoLabel, active: true },
     });
   }
 
@@ -126,34 +120,34 @@ async function main(): Promise<void> {
     ["plan-vip-black", "Plano VIP Black", "4 cortes + 4 barbas + sobrancelha e toalha quente por mês", 249, 4, 4],
   ] as const;
   for (const [id, name, description, price, cutCredits, beardCredits] of plans) {
-    await prisma.subscriptionPlan.upsert({
-      where: { id },
+    await db.orm.public.SubscriptionPlan.upsert({
+      conflictOn: { id },
+      create: {
+        id,
+        name,
+        description,
+        price: String(price),
+        servicesPerMonth: cutCredits + beardCredits,
+        cutCredits,
+        beardCredits,
+        rules: "Créditos válidos por 30 dias. Atendimento de segunda a sábado, das 08h às 19h. Cancelamento com pelo menos 2 horas de antecedência.",
+      },
       update: {
         name,
         description,
-        price,
+        price: String(price),
         servicesPerMonth: cutCredits + beardCredits,
         cutCredits,
         beardCredits,
         rules: "Créditos válidos por 30 dias. Atendimento de segunda a sábado, das 08h às 19h. Cancelamento com pelo menos 2 horas de antecedência.",
         active: true,
       },
-      create: {
-        id,
-        name,
-        description,
-        price,
-        servicesPerMonth: cutCredits + beardCredits,
-        cutCredits,
-        beardCredits,
-        rules: "Créditos válidos por 30 dias. Atendimento de segunda a sábado, das 08h às 19h. Cancelamento com pelo menos 2 horas de antecedência.",
-      },
     });
   }
 }
 
 main()
-  .finally(() => prisma.$disconnect())
+  .finally(() => db.close())
   .catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : "Falha no seed");
     process.exitCode = 1;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireOwnerAdminSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -8,13 +8,15 @@ export default defineEventHandler(async (event) => {
   await requireOwnerAdminSession(event);
   const id = z.string().min(1).max(191).safeParse(getRouterParam(event, "id"));
   if (!id.success) throw createError({ statusCode: 400, statusMessage: "Barbeiro inválido" });
-  const barber = await prisma.barber.findUnique({ where: { id: id.data } });
+  const barber = await db.orm.public.Barber.whereUnique({ id: id.data }).first();
   if (!barber) throw createError({ statusCode: 404, statusMessage: "Barbeiro não encontrado" });
-  const appointments = await prisma.appointment.count({ where: { barberId: barber.id } });
+  const { total: appointments } = await db.orm.public.Appointment
+    .where({ barberId: barber.id })
+    .aggregate((agg) => ({ total: agg.count() }));
   if (appointments > 0) {
-    await prisma.barber.update({ where: { id: barber.id }, data: { active: false } });
+    await db.orm.public.Barber.whereUnique({ id: barber.id }).update({ active: false });
   } else {
-    await prisma.barber.delete({ where: { id: barber.id } });
+    await db.orm.public.Barber.whereUnique({ id: barber.id }).delete();
   }
   await createAdminNotification({
     type: "TEAM_UPDATE",

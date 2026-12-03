@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 
@@ -25,14 +25,13 @@ export default defineEventHandler(async (event) => {
   if (!parsed.success) {
     throw createError({ statusCode: 400, statusMessage: "Filtro de notificações inválido" });
   }
-  const where = parsed.data.type ? { type: parsed.data.type } : {};
   const [notifications, unreadCount] = await Promise.all([
-    prisma.adminNotification.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      take: parsed.data.take,
-    }),
-    prisma.adminNotification.count({ where: { read: false } }),
+    db.orm.public.AdminNotification
+      .where(parsed.data.type ? { type: parsed.data.type } : {})
+      .orderBy((row) => row.createdAt.desc())
+      .limit(parsed.data.take)
+      .all(),
+    db.orm.public.AdminNotification.where({ read: false }).aggregate((agg) => ({ total: agg.count() })).then(({ total }) => total),
   ]);
   return { notifications, unreadCount };
 });

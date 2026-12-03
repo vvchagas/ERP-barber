@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -10,9 +10,10 @@ export default defineEventHandler(async (event) => {
   const id = z.string().min(1).max(191).safeParse(getRouterParam(event, "id"));
   const parsed = planPatchSchema.safeParse(await readBody(event));
   if (!id.success || !parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do plano inválidos" });
-  const current = await prisma.subscriptionPlan.findUnique({ where: { id: id.data } });
+  const current = await db.orm.public.SubscriptionPlan.whereUnique({ id: id.data }).first();
   if (!current) throw createError({ statusCode: 404, statusMessage: "Plano não encontrado" });
-  const price = parsed.data.price ?? Number(current.price);
+  const { price: requestedPrice, ...changes } = parsed.data;
+  const price = requestedPrice ?? Number(current.price);
   const promoPrice = parsed.data.promoPrice === undefined
     ? current.promoPrice === null ? null : Number(current.promoPrice)
     : parsed.data.promoPrice;
@@ -24,15 +25,14 @@ export default defineEventHandler(async (event) => {
   if (cutCredits + beardCredits < 1) {
     throw createError({ statusCode: 400, statusMessage: "O plano precisa incluir ao menos um crédito" });
   }
-  const plan = await prisma.subscriptionPlan.update({
-    where: { id: current.id },
-    data: {
-      ...parsed.data,
-      promoPrice,
+  const plan = await db.orm.public.SubscriptionPlan.whereUnique({ id: current.id }).update({
+      ...changes,
+      ...(requestedPrice === undefined ? {} : { price: String(requestedPrice) }),
+      promoPrice: promoPrice === null ? null : String(promoPrice),
       promoLabel: promoPrice === null ? null : parsed.data.promoLabel ?? current.promoLabel ?? "PROMOÇÃO",
       servicesPerMonth: cutCredits + beardCredits,
-    },
-  });
+    });
+  if (!plan) throw createError({ statusCode: 404, statusMessage: "Plano não encontrado" });
   await createAdminNotification({
     type: "TEAM_UPDATE",
     title: "Clube VIP atualizado",

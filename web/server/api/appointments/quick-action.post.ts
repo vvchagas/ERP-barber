@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { consumeRateLimit } from "../../utils/rateLimit";
 import { isValidQuickActionSignature } from "../../utils/quickAction";
 import { createAdminNotification } from "../../utils/adminNotifications";
@@ -22,11 +22,13 @@ export default defineEventHandler(async (event) => {
   }
   const { id, action } = parsed.data;
 
-  const appointment = await prisma.appointment.findUnique({
-    where: { id },
-    select: { status: true, scheduledAt: true, customerId: true, customer: { select: { name: true } }, barber: { select: { name: true } } },
-  });
+  const appointment = await db.orm.public.Appointment.whereUnique({ id }).select("status", "scheduledAt", "customerId").include("customer", (rel) => rel.select("name")).include("barber", (rel) => rel.select("name")).first();
   if (!appointment) throw createError({ statusCode: 404, statusMessage: "Agendamento não encontrado." });
+  if (!appointment.customer || !appointment.barber) {
+    throw createError({ statusCode: 409, statusMessage: "Os dados de cliente ou barbeiro do agendamento não estão disponíveis." });
+  }
+  const customerName = appointment.customer.name;
+  const barberName = appointment.barber.name;
   if (appointment.status !== "AGENDADO") {
     throw createError({ statusCode: 409, statusMessage: "Este agendamento já foi atualizado." });
   }
@@ -36,15 +38,15 @@ export default defineEventHandler(async (event) => {
   // "confirm" só reconhece a presença: o status AGENDADO já vale como confirmado.
   if (action === "confirm") return { action, scheduledAt: appointment.scheduledAt };
 
-  await prisma.$transaction(async (tx) => {
-    const updated = await tx.appointment.updateMany({ where: { id, status: "AGENDADO" }, data: { status: "CANCELADO" } });
-    if (updated.count !== 1) {
+  await db.transaction(async (tx) => {
+    const updated = await tx.orm.public.Appointment.where({ id, status: "AGENDADO" }).updateAndCount({ status: "CANCELADO" });
+    if (updated !== 1) {
       throw createError({ statusCode: 409, statusMessage: "Este agendamento já foi atualizado." });
     }
     await createAdminNotification({
       type: "APPOINTMENT_CANCELED",
       title: "Vaga liberada pelo lembrete",
-      message: `${appointment.customer.name} liberou o horário com ${appointment.barber.name}.`,
+      message: `${customerName} liberou o horário com ${barberName}.`,
       metadata: { appointmentId: id, customerId: appointment.customerId },
     }, tx);
   });

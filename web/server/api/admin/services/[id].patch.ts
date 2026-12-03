@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -10,23 +10,23 @@ export default defineEventHandler(async (event) => {
   const id = z.string().min(1).max(191).safeParse(getRouterParam(event, "id"));
   const parsed = servicePatchSchema.safeParse(await readBody(event));
   if (!id.success || !parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do serviço inválidos" });
-  const current = await prisma.service.findUnique({ where: { id: id.data } });
+  const current = await db.orm.public.Service.whereUnique({ id: id.data }).first();
   if (!current) throw createError({ statusCode: 404, statusMessage: "Serviço não encontrado" });
-  const price = parsed.data.price ?? Number(current.price);
+  const { price: requestedPrice, ...changes } = parsed.data;
+  const price = requestedPrice ?? Number(current.price);
   const promoPrice = parsed.data.promoPrice === undefined
     ? current.promoPrice === null ? null : Number(current.promoPrice)
     : parsed.data.promoPrice;
   if (!isValidPromo(price, promoPrice)) {
     throw createError({ statusCode: 400, statusMessage: "O preço promocional deve ser menor que o original" });
   }
-  const service = await prisma.service.update({
-    where: { id: current.id },
-    data: {
-      ...parsed.data,
-      promoPrice,
+  const service = await db.orm.public.Service.whereUnique({ id: current.id }).update({
+      ...changes,
+      ...(requestedPrice === undefined ? {} : { price: String(requestedPrice) }),
+      promoPrice: promoPrice === null ? null : String(promoPrice),
       promoLabel: promoPrice === null ? null : parsed.data.promoLabel ?? current.promoLabel ?? "PROMOÇÃO",
-    },
-  });
+    });
+  if (!service) throw createError({ statusCode: 404, statusMessage: "Serviço não encontrado" });
   await createAdminNotification({
     type: "TEAM_UPDATE",
     title: "Serviços e promoções atualizados",

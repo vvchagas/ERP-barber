@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { getStaffSession } from "../../utils/adminSession";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
 
@@ -14,14 +14,7 @@ export default defineEventHandler(async (event) => {
   const isManager = staff?.role === "ADMIN" || staff?.role === "MANAGER";
   if (!customerIdentity && !isManager) throw createError({ statusCode: 401, statusMessage: "Entre na sua conta para ver este pagamento" });
 
-  const appointment = await prisma.appointment.findUnique({
-    where: { id: parsed.data.id },
-    include: {
-      barber: { select: { name: true, specialty: true, photoUrl: true } },
-      services: { include: { service: { select: { name: true } } } },
-      payments: { where: { status: { in: ["PENDENTE", "CONFIRMADO"] } }, orderBy: { createdAt: "desc" }, take: 1 },
-    },
-  });
+  const appointment = await db.orm.public.Appointment.whereUnique({ id: parsed.data.id }).include("barber", (rel) => rel.select("name", "specialty", "photoUrl")).include("services", (rel) => rel.include("service", (rel) => rel.select("name"))).include("payments", (rel) => rel.where((row) => row.status.in(["PENDENTE", "CONFIRMADO"])).orderBy((row) => row.createdAt.desc()).limit(1)).first();
   if (!appointment) throw createError({ statusCode: 404, statusMessage: "Agendamento não encontrado" });
   if (!isManager && customerIdentity?.id !== appointment.customerId) {
     throw createError({ statusCode: 403, statusMessage: "Você não pode visualizar este agendamento" });
@@ -32,7 +25,7 @@ export default defineEventHandler(async (event) => {
     status: appointment.status,
     barber: appointment.barber,
     services: appointment.services.map((item) => ({
-      name: item.service.name,
+      name: item.service?.name ?? "Serviço removido",
       quantity: item.quantity,
       unitPrice: Number(item.unitPrice),
     })),

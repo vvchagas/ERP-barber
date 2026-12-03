@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { getCustomerSessionIdentity, setCustomerSessionCookie } from "../../utils/customerSession";
 import { getOwnerEmail } from "../../utils/serverConfig";
 
@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
     if (avatarBytes > 30 * 1024) throw createError({ statusCode: 413, statusMessage: "O avatar deve ter no máximo 30 KB" });
   }
 
-  const customer = await prisma.customer.findUnique({ where: { id: identity.id } });
+  const customer = await db.orm.public.Customer.whereUnique({ id: identity.id }).first();
   if (!customer || customer.anonymizedAt) throw createError({ statusCode: 401, statusMessage: "Sessão inválida" });
 
   const ownerEmail = getOwnerEmail(event);
@@ -45,22 +45,17 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 403, statusMessage: "Peça ao proprietário para alterar o telefone da equipe" });
   }
   if (data.phone && data.phone !== customer.phone) {
-    const owner = await prisma.customer.findUnique({ where: { phone: data.phone } });
+    const owner = await db.orm.public.Customer.where({ phone: data.phone }).first();
     if (owner) throw createError({ statusCode: 409, statusMessage: "Este telefone já pertence a outro cliente" });
   }
   if (normalizedEmail) {
-    const owner = await prisma.customer.findFirst({
-      where: { email: { equals: normalizedEmail, mode: "insensitive" } },
-      select: { id: true },
-    });
+    const owner = await db.orm.public.Customer.where((row) => row.email.ilike(normalizedEmail)).select("id").first();
     if (owner && owner.id !== customer.id) throw createError({ statusCode: 409, statusMessage: "Este e-mail já pertence a outro cliente" });
   }
 
   let updated;
   try {
-    updated = await prisma.customer.update({
-      where: { id: customer.id },
-      data: {
+    updated = await db.orm.public.Customer.whereUnique({ id: customer.id }).update({
         name: data.name,
         phone: data.phone,
         email: normalizedEmail,
@@ -71,14 +66,14 @@ export default defineEventHandler(async (event) => {
         seniorMode: data.seniorMode,
         fontScale: data.fontScale,
         theme: data.theme,
-      },
-    });
+      });
   } catch (error: unknown) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+    if (typeof error === "object" && error !== null && "sqlState" in error && error.sqlState === "23505") {
       throw createError({ statusCode: 409, statusMessage: "Telefone ou e-mail já pertence a outro cliente" });
     }
     throw error;
   }
+  if (!updated) throw createError({ statusCode: 404, statusMessage: "Cliente não encontrado" });
   if (data.phone && data.phone !== customer.phone) {
     await setCustomerSessionCookie(event, { id: updated.id, role: updated.role });
   }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 
@@ -16,10 +16,7 @@ export default defineEventHandler(async (event) => {
   if (!parsed.success) {
     throw createError({ statusCode: 400, statusMessage: "Dados inválidos" });
   }
-  const result = await prisma.adminNotification.updateMany({
-    where: parsed.data.all ? { read: false } : { id: parsed.data.id, read: false },
-    data: { read: true },
-  });
+  const result = await db.orm.public.AdminNotification.where(parsed.data.all ? { read: false } : { id: parsed.data.id, read: false }).updateAndCount({ read: true });
   await writeAccessLog(event, true, "admin_notifications_read", "admin-session");
-  return { updated: result.count };
+  return { updated: result };
 });

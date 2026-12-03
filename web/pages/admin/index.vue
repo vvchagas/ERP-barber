@@ -48,6 +48,16 @@ interface TeamMember {
   role: "BARBER" | "MANAGER";
   createdAt: string;
 }
+interface RoleInviteRequest {
+  id: string;
+  targetRole: "BARBER" | "MANAGER";
+  requestedAt: string | null;
+  customer: { id: string; name: string; email: string; phone: string | null };
+}
+interface RoleInviteQueue {
+  requests: RoleInviteRequest[];
+  barbers: Array<{ id: string; name: string }>;
+}
 interface Service {
   id: string;
   name: string;
@@ -135,10 +145,41 @@ async function copyRoleInvite(): Promise<void> {
   }
 }
 
+async function reviewRoleInvite(request: RoleInviteRequest, action: "APPROVE" | "REJECT"): Promise<void> {
+  pageMessage.value = "";
+  if (action === "APPROVE" && request.targetRole === "BARBER" && !inviteBarberDrafts[request.id]) {
+    pageMessage.value = "Selecione o perfil de barbeiro antes de aprovar.";
+    return;
+  }
+  busyId.value = request.id;
+  try {
+    await $fetch(`/api/admin/role-invites/${encodeURIComponent(request.id)}/review`, {
+      method: "POST",
+      body: {
+        action,
+        ...(action === "APPROVE" && request.targetRole === "BARBER"
+          ? { barberId: inviteBarberDrafts[request.id] }
+          : {}),
+      },
+    });
+    await loadPanel();
+    pageMessage.value = action === "APPROVE"
+      ? `Acesso de ${request.customer.name} aprovado.`
+      : `Solicitação de ${request.customer.name} recusada.`;
+  } catch (error: unknown) {
+    pageMessage.value = apiErrorMessage(error, "Não foi possível analisar a solicitação.");
+  } finally {
+    busyId.value = "";
+  }
+}
+
 const route = useRoute();
 const router = useRouter();
 const staffRole = ref<StaffRole | null>(null);
 const teamMembers = ref<TeamMember[]>([]);
+const roleInviteRequests = ref<RoleInviteRequest[]>([]);
+const roleInviteBarbers = ref<RoleInviteQueue["barbers"]>([]);
+const inviteBarberDrafts = reactive<Record<string, string>>({});
 const teamRoleDrafts = reactive<Record<string, "CUSTOMER" | "BARBER" | "MANAGER">>({});
 const dashboard = ref<Dashboard | null>(null);
 const appointments = ref<AppointmentRow[]>([]);
@@ -244,6 +285,8 @@ async function loadPanel(): Promise<void> {
       notifications.value = [];
       unreadCount.value = 0;
       teamMembers.value = [];
+      roleInviteRequests.value = [];
+      roleInviteBarbers.value = [];
       return;
     }
     const [stats, appointmentRows, catalogData, notificationData] = await Promise.all([
@@ -258,14 +301,19 @@ async function loadPanel(): Promise<void> {
     notifications.value = notificationData.notifications;
     unreadCount.value = notificationData.unreadCount;
     if (session.role === "ADMIN") {
-      const [members, customers] = await Promise.all([
+      const [members, customers, inviteQueue] = await Promise.all([
         $fetch<TeamMember[]>("/api/admin/team"),
         $fetch<Catalog["customers"]>("/api/admin/customers"),
+        $fetch<RoleInviteQueue>("/api/admin/role-invites/pending"),
       ]);
       teamMembers.value = members;
       catalog.value = { ...catalog.value, customers };
+      roleInviteRequests.value = inviteQueue.requests;
+      roleInviteBarbers.value = inviteQueue.barbers;
     } else {
       teamMembers.value = [];
+      roleInviteRequests.value = [];
+      roleInviteBarbers.value = [];
     }
     teamMembers.value.forEach((member) => { teamRoleDrafts[member.id] = member.role; });
   } catch (error: unknown) {
@@ -670,6 +718,44 @@ async function refreshPanel(): Promise<void> {
       </section>
 
       <section v-else-if="activeTab === 'equipe'" class="mt-6 grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
+        <article v-if="staffRole === 'ADMIN'" class="border-2 border-(--border-color) bg-(--bg-surface) p-5 shadow-hard lg:col-span-2">
+          <h2 class="text-2xl font-black">SOLICITAÇÕES AGUARDANDO SUA APROVAÇÃO</h2>
+          <div v-for="request in roleInviteRequests" :key="request.id" class="mt-4 grid gap-4 border-2 border-(--border-color) bg-(--bg-surface-alt) p-4 lg:grid-cols-[1fr_auto]">
+            <div>
+              <h3 class="font-black">{{ request.customer.name }}</h3>
+              <p>{{ request.customer.email }}</p>
+              <p class="mt-1 font-bold">Cargo solicitado: {{ request.targetRole === "BARBER" ? "BARBEIRO" : "GERENTE" }}</p>
+              <p v-if="request.requestedAt" class="mt-1 text-sm">Solicitado em {{ new Date(request.requestedAt).toLocaleString("pt-BR") }}</p>
+              <label v-if="request.targetRole === 'BARBER'" class="mt-3 block font-black">
+                VINCULAR AO PERFIL DE BARBEIRO
+                <select v-model="inviteBarberDrafts[request.id]" class="mt-2 min-h-12 w-full border-2 border-(--border-color) bg-(--bg-surface) px-3">
+                  <option value="">Selecione um perfil ativo</option>
+                  <option v-for="barber in roleInviteBarbers" :key="barber.id" :value="barber.id">{{ barber.name }}</option>
+                </select>
+                <span v-if="!roleInviteBarbers.length" class="mt-1 block text-sm">Não há perfis ativos sem vínculo disponíveis.</span>
+              </label>
+            </div>
+            <div class="flex flex-wrap items-end gap-2">
+              <button
+                type="button"
+                class="min-h-12 border-2 border-(--border-color) bg-(--accent-primary) px-4 font-black text-(--text-on-accent) disabled:opacity-50"
+                :disabled="busyId === request.id || (request.targetRole === 'BARBER' && !inviteBarberDrafts[request.id])"
+                @click="reviewRoleInvite(request, 'APPROVE')"
+              >
+                {{ busyId === request.id ? "AGUARDE…" : "APROVAR ACESSO" }}
+              </button>
+              <button
+                type="button"
+                class="min-h-12 border-2 border-(--border-color) bg-(--danger-primary) px-4 font-black text-(--text-inverse) disabled:opacity-50"
+                :disabled="busyId === request.id"
+                @click="reviewRoleInvite(request, 'REJECT')"
+              >
+                RECUSAR
+              </button>
+            </div>
+          </div>
+          <p v-if="!roleInviteRequests.length" class="mt-4 border-2 border-dashed border-(--border-color) p-4 font-bold">Nenhuma solicitação aguardando aprovação.</p>
+        </article>
         <article class="border-2 border-(--border-color) bg-(--bg-warning-subtle) p-5 shadow-hard lg:col-span-2">
           <h2 class="text-2xl font-black">GERADOR DE CÓDIGO DE EQUIPE</h2>
           <p class="mt-2">Código alfanumérico de uso único, válido por 15 minutos. Compartilhe com a pessoa correta.</p>

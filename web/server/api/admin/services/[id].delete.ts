@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -8,13 +8,15 @@ export default defineEventHandler(async (event) => {
   await requireManagerSession(event);
   const id = z.string().min(1).max(191).safeParse(getRouterParam(event, "id"));
   if (!id.success) throw createError({ statusCode: 400, statusMessage: "Serviço inválido" });
-  const service = await prisma.service.findUnique({ where: { id: id.data } });
+  const service = await db.orm.public.Service.whereUnique({ id: id.data }).first();
   if (!service) throw createError({ statusCode: 404, statusMessage: "Serviço não encontrado" });
-  const appointments = await prisma.appointmentService.count({ where: { serviceId: service.id } });
+  const { total: appointments } = await db.orm.public.AppointmentService
+    .where({ serviceId: service.id })
+    .aggregate((agg) => ({ total: agg.count() }));
   if (appointments > 0) {
-    await prisma.service.update({ where: { id: service.id }, data: { active: false } });
+    await db.orm.public.Service.whereUnique({ id: service.id }).update({ active: false });
   } else {
-    await prisma.service.delete({ where: { id: service.id } });
+    await db.orm.public.Service.whereUnique({ id: service.id }).delete();
   }
   await createAdminNotification({
     type: "TEAM_UPDATE",

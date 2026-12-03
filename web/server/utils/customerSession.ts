@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { H3Event } from "h3";
 import { deleteCookie, getCookie, getHeader, setCookie } from "h3";
-import { prisma } from "./prisma";
+import { db } from "./prisma";
 import { getPrivateConfigValue } from "./serverConfig";
 
 const CUSTOMER_COOKIE = "customer_session";
@@ -77,10 +77,7 @@ export async function setCustomerSessionCookie(
   customer: { id: string; role: CustomerRole },
 ): Promise<void> {
   const barber = customer.role === "BARBER"
-    ? await prisma.barber.findUnique({
-      where: { customerId: customer.id },
-      select: { id: true, active: true },
-    })
+    ? await db.orm.public.Barber.where({ customerId: customer.id }).select("id", "active").first()
     : null;
   const barberId = barber?.active ? barber.id : null;
   if (customer.role === "BARBER" && !barberId) {
@@ -153,17 +150,11 @@ export async function getCustomerSessionIdentity(event: H3Event): Promise<Custom
   const claims = readClaims(event);
   if (!claims) return null;
 
-  const customer = await prisma.customer.findUnique({
-    where: { id: claims.id },
-    select: { id: true, role: true, phone: true, anonymizedAt: true },
-  });
+  const customer = await db.orm.public.Customer.whereUnique({ id: claims.id }).select("id", "role", "phone", "anonymizedAt").first();
   if (!customer || customer.anonymizedAt || !roles.includes(customer.role as CustomerRole)) return null;
 
   const barber = customer.role === "BARBER"
-    ? await prisma.barber.findUnique({
-      where: { customerId: customer.id },
-      select: { id: true, active: true },
-    })
+    ? await db.orm.public.Barber.where({ customerId: customer.id }).select("id", "active").first()
     : null;
   const barberId = barber?.active ? barber.id : null;
   if (customer.role === "BARBER" && !barberId) return null;

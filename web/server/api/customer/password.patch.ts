@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { getCustomerSessionIdentity, setCustomerSessionCookie } from "../../utils/customerSession";
 import { hashPassword, verifyPassword } from "../../utils/password";
 
@@ -15,10 +15,7 @@ export default defineEventHandler(async (event) => {
   const parsed = bodySchema.safeParse(await readBody(event));
   if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados de senha inválidos" });
 
-  const customer = await prisma.customer.findUnique({
-    where: { id: identity.id },
-    select: { id: true, role: true, googleId: true, passwordHash: true, passwordSalt: true, anonymizedAt: true },
-  });
+  const customer = await db.orm.public.Customer.whereUnique({ id: identity.id }).select("id", "role", "googleId", "passwordHash", "passwordSalt", "anonymizedAt").first();
   if (!customer || customer.anonymizedAt) {
     throw createError({ statusCode: 401, statusMessage: "Sessão inválida" });
   }
@@ -37,10 +34,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const credentials = hashPassword(parsed.data.newPassword);
-  await prisma.customer.update({
-    where: { id: customer.id },
-    data: { passwordHash: credentials.hash, passwordSalt: credentials.salt },
-  });
+  await db.orm.public.Customer.whereUnique({ id: customer.id }).update({ passwordHash: credentials.hash, passwordSalt: credentials.salt });
   await setCustomerSessionCookie(event, { id: customer.id, role: customer.role });
   return { updated: true };
 });

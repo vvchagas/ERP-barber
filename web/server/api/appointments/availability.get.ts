@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { saoPauloDateParts, saoPauloDateTimeToUtc } from "../../utils/timeZone";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const TIME_ZONE = "America/Sao_Paulo";
 type SlotStatus = "AVAILABLE" | "OCCUPIED" | "PAST";
@@ -30,10 +31,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: "Parâmetros de disponibilidade inválidos" });
   }
 
-  const barber = await prisma.barber.findFirst({
-    where: { id: parsed.data.barberId, active: true },
-    select: { id: true },
-  });
+  const barber = await db.orm.public.Barber.where({ id: parsed.data.barberId, active: true }).select("id").first();
   if (!barber) return [];
   const dayStart = saoPauloDateTimeToUtc(parsed.data.date, "00:00");
   const nextDayUtc = saoPauloDateTimeToUtc(nextDate(parsed.data.date), "00:00");
@@ -43,14 +41,7 @@ export default defineEventHandler(async (event) => {
   const currentParts = saoPauloDateParts(new Date());
   const currentDate = `${currentParts.year}-${currentParts.month}-${currentParts.day}`;
 
-  const appointments = await prisma.appointment.findMany({
-    where: {
-      barberId: parsed.data.barberId,
-      scheduledAt: { gte: dayStart, lt: nextDayUtc },
-      status: { in: ["AGENDADO", "EM_ATENDIMENTO"] },
-    },
-    select: { scheduledAt: true, endsAt: true },
-  });
+  const appointments = await db.orm.public.Appointment.where((row) => and(row.barberId.eq(parsed.data.barberId), and(row.scheduledAt.gte(dayStart), row.scheduledAt.lt(nextDayUtc)), row.status.in(["AGENDADO", "EM_ATENDIMENTO"]))).select("scheduledAt", "endsAt").all();
 
   const slots: Array<{ time: string; status: SlotStatus }> = [];
   const nowWithMargin = Date.now() + 15 * 60_000;

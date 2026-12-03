@@ -1,9 +1,10 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { H3Event } from "h3";
 import { deleteCookie, getCookie, setCookie } from "h3";
-import { prisma } from "./prisma";
+import { db } from "./prisma";
 import { getOwnerEmail, getPrivateConfigValue } from "./serverConfig";
 import { getCustomerSessionIdentity } from "./customerSession";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const ADMIN_COOKIE = "admin_session";
 const ADMIN_SESSION_SECONDS = 60 * 60 * 8;
@@ -115,11 +116,7 @@ function normalizedPhone(phone: string): string {
 }
 
 export async function getBarberIdForPhone(phone: string): Promise<string | null> {
-  const barbers = await prisma.barber.findMany({
-    where: { active: true, phone: { not: null } },
-    select: { id: true, phone: true },
-    orderBy: { createdAt: "asc" },
-  });
+  const barbers = await db.orm.public.Barber.where((row) => and(row.active.eq(true), row.phone.isNotNull())).select("id", "phone").orderBy((row) => row.createdAt.asc()).all();
   const matches = barbers.filter((item) => item.phone && normalizedPhone(item.phone) === normalizedPhone(phone));
   const [match] = matches;
   return matches.length === 1 && match ? match.id : null;
@@ -146,10 +143,7 @@ export function createAdminSession(
 export async function getStaffSession(event: H3Event): Promise<StaffSession | null> {
   const adminClaims = getAdminSessionClaims(event);
   if (adminClaims && isOwnerCredentialProofValid(event, adminClaims)) {
-    const admin = await prisma.customer.findUnique({
-      where: { id: adminClaims.customerId },
-      select: { id: true, name: true, email: true, phone: true, role: true, anonymizedAt: true },
-    });
+    const admin = await db.orm.public.Customer.whereUnique({ id: adminClaims.customerId }).select("id", "name", "email", "phone", "role", "anonymizedAt").first();
     const ownerEmail = getOwnerEmail(event);
     if (
       admin?.role === "ADMIN"
@@ -164,10 +158,7 @@ export async function getStaffSession(event: H3Event): Promise<StaffSession | nu
 
   const identity = await getCustomerSessionIdentity(event);
   if (!identity) return null;
-  const customer = await prisma.customer.findUnique({
-    where: { id: identity.id },
-    select: { id: true, name: true, email: true, phone: true, role: true, anonymizedAt: true },
-  });
+  const customer = await db.orm.public.Customer.whereUnique({ id: identity.id }).select("id", "name", "email", "phone", "role", "anonymizedAt").first();
   if (
     !customer
     || customer.anonymizedAt !== null
@@ -175,10 +166,7 @@ export async function getStaffSession(event: H3Event): Promise<StaffSession | nu
   ) return null;
 
   const barberProfile = customer.role === "BARBER"
-    ? await prisma.barber.findUnique({
-      where: { customerId: customer.id },
-      select: { id: true, active: true },
-    })
+    ? await db.orm.public.Barber.where({ customerId: customer.id }).select("id", "active").first()
     : null;
   const barberId = barberProfile?.active ? barberProfile.id : null;
   if (customer.role === "BARBER" && !barberId) return null;
@@ -214,10 +202,7 @@ export async function requireOwnerAdminSession(event: H3Event): Promise<StaffSes
     throw createError({ statusCode: 403, statusMessage: "Sem permissão." });
   }
 
-  const admin = await prisma.customer.findUnique({
-    where: { id: claims.customerId },
-    select: { id: true, name: true, email: true, phone: true, role: true, anonymizedAt: true },
-  });
+  const admin = await db.orm.public.Customer.whereUnique({ id: claims.customerId }).select("id", "name", "email", "phone", "role", "anonymizedAt").first();
   const ownerEmail = getOwnerEmail(event);
   if (
     !admin

@@ -1,8 +1,7 @@
-import { PrismaClient } from "../../generated/prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
-import pg from "pg";
-
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+import postgres from "@prisma/orm-postgres/runtime";
+import { contractFromJson } from "@prisma/orm-postgres/static";
+import type { Contract } from "../../prisma/generated/contract.d.js";
+import contractJson from "../../prisma/generated/contract.json";
 
 function getDatabaseConnectionString(): string | undefined {
   const connectionString = process.env.DATABASE_URL;
@@ -20,16 +19,20 @@ function getDatabaseConnectionString(): string | undefined {
   }
 }
 
-function createPrismaClient(): PrismaClient {
-  const pool = new pg.Pool({
-    connectionString: getDatabaseConnectionString(),
+const contract = contractFromJson<Contract>(contractJson);
+
+function createDb() {
+  return postgres({
+    contract,
+    url: getDatabaseConnectionString() ?? "postgresql://placeholder:placeholder@localhost:5432/navalha_corte",
   });
-  const adapter = new PrismaPg(pool);
-  return new PrismaClient({ adapter });
 }
 
-export const prisma = globalForPrisma.prisma ?? createPrismaClient();
+type Db = ReturnType<typeof createDb>;
+const globalForDb = globalThis as typeof globalThis & { __navalhaDb?: Db };
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+export const db = globalForDb.__navalhaDb ?? createDb();
+
+if (process.env.NODE_ENV !== "production") globalForDb.__navalhaDb = db;
+
+export type PrismaContext = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];

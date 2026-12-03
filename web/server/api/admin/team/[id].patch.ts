@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { getBarberIdForPhone, requireOwnerAdminSession } from "../../../utils/adminSession";
 import { getOwnerEmail } from "../../../utils/serverConfig";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const idSchema = z.string().min(1).max(191);
 const bodySchema = z.object({ role: z.enum(["CUSTOMER", "BARBER", "MANAGER"]) }).strict();
@@ -14,10 +15,7 @@ export default defineEventHandler(async (event) => {
   const body = bodySchema.safeParse(await readBody(event));
   if (!id.success || !body.success) throw createError({ statusCode: 400, statusMessage: "Dados de equipe invÃ¡lidos" });
 
-  const target = await prisma.customer.findUnique({
-    where: { id: id.data },
-    select: { id: true, name: true, email: true, phone: true, role: true, anonymizedAt: true },
-  });
+  const target = await db.orm.public.Customer.whereUnique({ id: id.data }).select("id", "name", "email", "phone", "role", "anonymizedAt").first();
   if (
     !target
     || target.anonymizedAt !== null
@@ -32,24 +30,18 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 409, statusMessage: "Vincule o telefone a um perfil de barbeiro antes de alterar o cargo" });
   }
 
-  const updated = await prisma.$transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
     if (barberId) {
-      const barber = await tx.barber.findUnique({ where: { id: barberId }, select: { customerId: true } });
+      const barber = await tx.orm.public.Barber.whereUnique({ id: barberId }).select("customerId").first();
       if (barber?.customerId && barber.customerId !== target.id) {
         throw createError({ statusCode: 409, statusMessage: "Este perfil de barbeiro já está vinculado a outra conta." });
       }
-      await tx.barber.update({ where: { id: barberId }, data: { customerId: target.id } });
+      await tx.orm.public.Barber.whereUnique({ id: barberId }).update({ customerId: target.id });
     }
-    const member = await tx.customer.update({
-      where: { id: target.id },
-      data: { role: body.data.role },
-      select: { id: true, name: true, email: true, phone: true, role: true },
-    });
+    const member = await tx.orm.public.Customer.whereUnique({ id: target.id }).select("id", "name", "email", "phone", "role").update({ role: body.data.role });
+    if (!member) throw createError({ statusCode: 404, statusMessage: "Membro de equipe não encontrado" });
     const now = new Date();
-    await tx.roleInvite.updateMany({
-      where: { usedAt: null, expiresAt: { gt: now } },
-      data: { expiresAt: now },
-    });
+    await tx.orm.public.RoleInvite.where((row) => and(row.status.eq("ACTIVE"), row.usedAt.eq(null), row.expiresAt.gt(now))).updateAndCount({ status: "REVOKED", expiresAt: now });
     await createAdminNotification({
       type: "TEAM_UPDATE",
       title: "Cargo de equipe atualizado",

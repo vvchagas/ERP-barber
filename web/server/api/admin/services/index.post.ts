@@ -1,4 +1,4 @@
-import { prisma } from "../../../utils/prisma";
+import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
@@ -12,13 +12,12 @@ export default defineEventHandler(async (event) => {
   if (!isValidPromo(data.price, data.promoPrice)) {
     throw createError({ statusCode: 400, statusMessage: "O preço promocional deve ser menor que o original" });
   }
-  const service = await prisma.service.create({
-    data: {
+  const service = await db.orm.public.Service.create({
       ...data,
-      promoPrice: data.promoPrice ?? null,
+      price: String(data.price),
+      promoPrice: data.promoPrice == null ? null : String(data.promoPrice),
       promoLabel: data.promoPrice == null ? null : data.promoLabel || "PROMOÇÃO",
-    },
-  });
+    });
   await createAdminNotification({
     type: "TEAM_UPDATE",
     title: "Serviços e promoções atualizados",

@@ -1,8 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { sendNotification, setVapidDetails } from "web-push";
-import { prisma } from "../../utils/prisma";
+import { db } from "../../utils/prisma";
 import { getOwnerEmail } from "../../utils/serverConfig";
 import { signQuickAction } from "../../utils/quickAction";
+import { and, not, or } from "@prisma/orm-postgres/orm-client";
 
 const TIME_ZONE = "America/Sao_Paulo";
 const WINDOW_MIN_MS = 105 * 60_000; // 1h45
@@ -79,41 +80,34 @@ export default defineEventHandler(async (event) => {
   }
 
   const now = Date.now();
-  const appointments = await prisma.appointment.findMany({
-    where: {
-      status: "AGENDADO",
-      reminderSentAt: null,
-      scheduledAt: { gte: new Date(now + WINDOW_MIN_MS), lte: new Date(now + WINDOW_MAX_MS) },
-      customer: { anonymizedAt: null },
-    },
-    select: {
-      id: true,
-      scheduledAt: true,
-      customer: {
-        select: {
-          name: true,
-          email: true,
-          pushSubscriptions: { select: { id: true, endpoint: true, p256dh: true, auth: true } },
-        },
-      },
-      barber: { select: { name: true } },
-      services: { select: { service: { select: { name: true } } } },
-    },
-    orderBy: { scheduledAt: "asc" },
-    take: 200,
-  });
+  const appointments = await db.orm.public.Appointment.where((row) => and(
+    row.status.eq("AGENDADO"),
+    row.reminderSentAt.eq(null),
+    row.scheduledAt.gte(new Date(now + WINDOW_MIN_MS)),
+    row.scheduledAt.lte(new Date(now + WINDOW_MAX_MS)),
+  ))
+    .select("id", "scheduledAt")
+    .include("customer", (rel) => rel
+      .select("name", "email", "anonymizedAt")
+      .include("pushSubscriptions", (subscription) => subscription.select("id", "endpoint", "p256dh", "auth")))
+    .include("barber", (rel) => rel.select("name"))
+    .include("services", (rel) => rel.include("service", (service) => service.select("name")))
+    .orderBy((row) => row.scheduledAt.asc())
+    .limit(200)
+    .all();
 
   const fullDate = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, dateStyle: "full", timeStyle: "short" });
   const shortTime = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit" });
-  const summary = { found: appointments.length, emailed: 0, pushed: 0, released: 0 };
+  const eligibleAppointments = appointments.filter((appointment) =>
+    appointment.customer?.anonymizedAt === null && appointment.barber !== null,
+  );
+  const summary = { found: eligibleAppointments.length, emailed: 0, pushed: 0, released: 0 };
 
-  for (const appointment of appointments) {
+  for (const appointment of eligibleAppointments) {
+    if (!appointment.customer || !appointment.barber) continue;
     // Reserva antes de enviar: duas execuções simultâneas do cron não duplicam o aviso.
-    const claimed = await prisma.appointment.updateMany({
-      where: { id: appointment.id, reminderSentAt: null },
-      data: { reminderSentAt: new Date() },
-    });
-    if (claimed.count !== 1) continue;
+    const claimed = await db.orm.public.Appointment.where({ id: appointment.id, reminderSentAt: null }).updateAndCount({ reminderSentAt: new Date() });
+    if (claimed !== 1) continue;
 
     let emailed = false;
     let pushed = 0;
@@ -128,7 +122,7 @@ export default defineEventHandler(async (event) => {
           buildEmail({
             customer: appointment.customer.name,
             barber: appointment.barber.name,
-            services: appointment.services.map((item) => item.service.name).join(", "),
+            services: appointment.services.map((item) => item.service?.name ?? "Serviço removido").join(", "),
             when: fullDate.format(appointment.scheduledAt),
             confirmUrl: link("confirm"),
             cancelUrl: link("cancel"),
@@ -152,7 +146,7 @@ export default defineEventHandler(async (event) => {
           } catch (error: unknown) {
             const status = (error as { statusCode?: number }).statusCode;
             if (status === 404 || status === 410) {
-              await prisma.pushSubscription.deleteMany({ where: { id: subscription.id } });
+              await db.orm.public.PushSubscription.where({ id: subscription.id }).deleteAndCount();
             } else {
               console.error("[REMINDER_PUSH_FAIL]", status ?? "sem-status");
             }
@@ -167,7 +161,7 @@ export default defineEventHandler(async (event) => {
     summary.pushed += pushed;
     if (!emailed && pushed === 0) {
       // Nada saiu: libera a reserva para a próxima execução (a janela dura 30 min).
-      await prisma.appointment.updateMany({ where: { id: appointment.id }, data: { reminderSentAt: null } });
+      await db.orm.public.Appointment.where({ id: appointment.id }).updateAndCount({ reminderSentAt: null });
       summary.released += 1;
     }
   }

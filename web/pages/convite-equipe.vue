@@ -5,6 +5,7 @@ const route = useRoute();
 const code = ref("");
 const submitting = ref(false);
 const authChecked = ref(false);
+const requestSent = ref(false);
 const errorMessage = ref("");
 const codePattern = /^NC-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 
@@ -33,18 +34,17 @@ watch(
 
 async function redeemInvite(): Promise<void> {
   errorMessage.value = "";
+  requestSent.value = false;
   submitting.value = true;
   try {
-    const result = await $fetch<{ role: string }>("/api/customer/redeem-invite", {
+    const result = await $fetch<{ requested: boolean; status: string; role: string }>("/api/customer/redeem-invite", {
       method: "POST",
       body: { code: code.value.trim().toUpperCase() },
     });
-    await refreshSession();
-    if (result.role === "BARBER" || result.role === "MANAGER") {
-      await navigateTo("/admin");
-      return;
+    if (!result.requested || result.status !== "PENDING_APPROVAL") {
+      throw new Error("Não foi possível registrar a solicitação de aprovação.");
     }
-    throw new Error("O convite não ativou um cargo de equipe.");
+    requestSent.value = true;
   } catch (error: unknown) {
     errorMessage.value = apiErrorMessage(error, "Não foi possível resgatar o convite.");
   } finally {
@@ -74,6 +74,9 @@ onMounted(async () => {
           ENTRAR OU CRIAR CONTA
         </NuxtLink>
       </div>
+      <p v-else-if="customer.role === 'CUSTOMER' && requestSent" class="mt-5 border-2 border-(--border-color) bg-(--bg-surface-alt) p-4 font-black" role="status">
+        Código validado! Solicitação enviada ao proprietário. Seu acesso será liberado assim que for aprovado.
+      </p>
       <form v-else-if="customer.role === 'CUSTOMER'" class="mt-6 grid gap-3" @submit.prevent="redeemInvite">
         <label for="team-invite-code" class="font-black">CÓDIGO</label>
         <input
