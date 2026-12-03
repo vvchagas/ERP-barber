@@ -5,6 +5,27 @@ import { getGoogleOAuthConfig } from "../../../utils/googleOAuth";
 const STATE_COOKIE = "google_oauth_state";
 const VERIFIER_COOKIE = "google_oauth_verifier";
 const CONSENT_COOKIE = "google_oauth_signup_consent";
+const REDIRECT_COOKIE = "google_oauth_redirect";
+const INVITE_CODE = /^NC-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+
+function getInviteRedirect(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const redirect = new URL(value, "https://local.invalid");
+    const code = redirect.searchParams.get("code");
+    if (
+      redirect.origin !== "https://local.invalid"
+      || redirect.pathname !== "/convite-equipe"
+      || redirect.hash
+      || [...redirect.searchParams].length !== 1
+      || !code
+      || !INVITE_CODE.test(code)
+    ) return undefined;
+    return `/convite-equipe?code=${encodeURIComponent(code)}`;
+  } catch {
+    return undefined;
+  }
+}
 
 export default defineEventHandler(async (event) => {
   try {
@@ -19,14 +40,17 @@ export default defineEventHandler(async (event) => {
     const cookieOptions = {
       httpOnly: true,
       sameSite: "lax" as const,
-      secure: config.isHttps,
+      secure: config.origin.startsWith("https://"),
       path: "/",
       maxAge: 600,
     };
     deleteCookie(event, CONSENT_COOKIE, { path: "/" });
+    deleteCookie(event, REDIRECT_COOKIE, { path: "/" });
     setCookie(event, STATE_COOKIE, state, cookieOptions);
     setCookie(event, VERIFIER_COOKIE, verifier, cookieOptions);
     if (getQuery(event).intent === "signup") setCookie(event, CONSENT_COOKIE, state, cookieOptions);
+    const inviteRedirect = getInviteRedirect(getQuery(event).redirect);
+    if (inviteRedirect) setCookie(event, REDIRECT_COOKIE, inviteRedirect, cookieOptions);
 
     const authorizationUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     authorizationUrl.search = new URLSearchParams({
@@ -43,6 +67,9 @@ export default defineEventHandler(async (event) => {
     return sendRedirect(event, authorizationUrl.toString(), 302);
   } catch (err: unknown) {
     console.error("[GOOGLE_LOGIN_FAIL]", err instanceof Error ? err.message : String(err));
+    for (const name of [STATE_COOKIE, VERIFIER_COOKIE, CONSENT_COOKIE, REDIRECT_COOKIE]) {
+      deleteCookie(event, name, { path: "/" });
+    }
     return sendRedirect(event, "/login?oauthError=CONFIG", 302);
   }
 });

@@ -8,7 +8,9 @@ import { getGoogleOAuthConfig } from "../../../utils/googleOAuth";
 const STATE_COOKIE = "google_oauth_state";
 const VERIFIER_COOKIE = "google_oauth_verifier";
 const CONSENT_COOKIE = "google_oauth_signup_consent";
+const REDIRECT_COOKIE = "google_oauth_redirect";
 const HEX_STATE = /^[a-f0-9]{48}$/;
+const INVITE_CODE = /^NC-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 
 type Step = "QUERY" | "STATE" | "CONFIG" | "TOKEN" | "USERINFO" | "PRISMA" | "CONSENT" | "SESSION" | "DENIED";
 
@@ -27,7 +29,28 @@ const userInfoSchema = z.object({
 });
 
 function clearOAuthCookies(event: H3Event): void {
-  for (const name of [STATE_COOKIE, VERIFIER_COOKIE, CONSENT_COOKIE]) deleteCookie(event, name, { path: "/" });
+  for (const name of [STATE_COOKIE, VERIFIER_COOKIE, CONSENT_COOKIE, REDIRECT_COOKIE]) {
+    deleteCookie(event, name, { path: "/" });
+  }
+}
+
+function getInviteRedirect(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const redirect = new URL(value, "https://local.invalid");
+    const code = redirect.searchParams.get("code");
+    if (
+      redirect.origin !== "https://local.invalid"
+      || redirect.pathname !== "/convite-equipe"
+      || redirect.hash
+      || [...redirect.searchParams].length !== 1
+      || !code
+      || !INVITE_CODE.test(code)
+    ) return undefined;
+    return `/convite-equipe?code=${encodeURIComponent(code)}`;
+  } catch {
+    return undefined;
+  }
 }
 
 function stateMatches(received: string, expected: string | undefined): boolean {
@@ -55,6 +78,7 @@ export default defineEventHandler(async (event) => {
     step = "STATE";
     if (!stateMatches(state, getCookie(event, STATE_COOKIE))) throw new Error("State do OAuth nao confere");
     const signupConsent = stateMatches(state, getCookie(event, CONSENT_COOKIE));
+    const inviteRedirect = getInviteRedirect(getCookie(event, REDIRECT_COOKIE));
     if (googleError) return sendRedirect(event, "/login?oauthError=DENIED", 302);
     if (!code) {
       step = "QUERY";
@@ -179,7 +203,7 @@ export default defineEventHandler(async (event) => {
       ? "/admin/login"
       : customer.role === "MANAGER" || customer.role === "BARBER"
         ? "/admin"
-        : "/";
+        : inviteRedirect ?? "/";
     return sendRedirect(event, destination, 302);
   } catch (err: unknown) {
     console.error("[GOOGLE_CALLBACK_FAIL]", step, describeError(err));

@@ -142,6 +142,16 @@ textarea {
   border-color: var(--border-color);
 }
 
+[class~="bg-(--accent-primary)"] {
+  color: var(--text-on-accent);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
 button,
 a {
   min-height: 48px;

@@ -1,0 +1,15 @@
+name: Appointment reminders
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger reminder endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: curl --fail --silent --show-error -H "Authorization: Bearer $CRON_SECRET" https://navalhacorte.vercel.app/api/cron/reminders

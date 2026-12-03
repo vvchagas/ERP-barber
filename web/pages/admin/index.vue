@@ -99,6 +99,7 @@ interface NotificationsResponse {
 
 async function generateRoleInvite(): Promise<void> {
   pageMessage.value = "";
+  inviteLinkCopied.value = false;
   try {
     const response = await $fetch<{ code: string; expiresInSeconds: number }>("/api/admin/role-invites", {
       method: "POST",
@@ -123,10 +124,14 @@ async function generateRoleInvite(): Promise<void> {
 async function copyRoleInvite(): Promise<void> {
   if (!generatedInvite.value) return;
   try {
-    await navigator.clipboard.writeText(generatedInvite.value);
-    pageMessage.value = "Código copiado. Ele é exibido somente nesta sessão e expira em 15 minutos.";
+    const inviteUrl = new URL("/convite-equipe", window.location.origin);
+    inviteUrl.searchParams.set("code", generatedInvite.value);
+    await navigator.clipboard.writeText(inviteUrl.toString());
+    inviteLinkCopied.value = true;
+    pageMessage.value = "Link de convite copiado. Ele expira em 15 minutos.";
   } catch {
-    pageMessage.value = "Não foi possível copiar. Anote o código exibido.";
+    inviteLinkCopied.value = false;
+    pageMessage.value = "Não foi possível copiar o link. Compartilhe o código exibido.";
   }
 }
 
@@ -211,6 +216,7 @@ const editingBarberId = ref("");
 const editingServiceId = ref("");
 const editingPlanId = ref("");
 const generatedInvite = ref("");
+const inviteLinkCopied = ref(false);
 const inviteRole = ref<"BARBER" | "MANAGER">("BARBER");
 const inviteRemainingSeconds = ref(0);
 let inviteTimer: ReturnType<typeof setInterval> | undefined;
@@ -678,7 +684,13 @@ async function refreshPanel(): Promise<void> {
             <div v-if="generatedInvite" class="flex items-center gap-3 border-2 border-(--border-color) bg-(--bg-surface) px-4 py-2">
               <output class="font-mono text-xl font-black tracking-[0.1em]">{{ generatedInvite }}</output>
               <span class="font-bold">{{ Math.floor(inviteRemainingSeconds / 60) }}:{{ String(inviteRemainingSeconds % 60).padStart(2, "0") }}</span>
-              <button type="button" class="min-h-10 border-2 border-(--border-color) bg-(--bg-inverse) px-3 font-black text-(--text-inverse)" @click="copyRoleInvite">COPIAR</button>
+              <button
+                type="button"
+                class="min-h-10 border-2 border-(--border-color) bg-(--accent-primary) px-3 font-black text-(--text-on-accent)"
+                @click="copyRoleInvite"
+              >
+                {{ inviteLinkCopied ? "LINK COPIADO!" : "COPIAR LINK DE CONVITE" }}
+              </button>
             </div>
           </div>
         </article>

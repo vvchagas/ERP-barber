@@ -14,10 +14,10 @@ const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (char) =
 
 function isAuthorized(header: string | undefined): boolean {
   const secret = env("CRON_SECRET");
-  const expected = `Bearer ${secret}`;
-  const actual = header ?? "";
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const actual = Buffer.from(header ?? "");
   return secret.length > 0 && actual.length === expected.length
-    && timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+    && timingSafeEqual(actual, expected);
 }
 
 async function sendEmail(apiKey: string, to: string, subject: string, html: string): Promise<boolean> {

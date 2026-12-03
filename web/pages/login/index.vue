@@ -88,9 +88,16 @@ function beginGoogleLogin(): void {
     message.value = "Aceite a Política de Privacidade antes de criar sua conta com Google.";
     return;
   }
-  window.location.assign(mode.value === "create"
-    ? "/api/auth/google/login?intent=signup"
-    : "/api/auth/google/login");
+  const redirect = route.query.redirect;
+  const inviteRedirect = typeof redirect === "string"
+    && /^\/convite-equipe\?code=NC-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(redirect)
+    ? redirect
+    : undefined;
+  const params = new URLSearchParams();
+  if (mode.value === "create") params.set("intent", "signup");
+  if (inviteRedirect) params.set("redirect", inviteRedirect);
+  const query = params.toString();
+  window.location.assign(`/api/auth/google/login${query ? `?${query}` : ""}`);
 }
 </script>
 
