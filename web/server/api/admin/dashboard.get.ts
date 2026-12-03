@@ -1,9 +1,9 @@
 import { prisma } from "../../utils/prisma";
-import { requireAdminSession } from "../../utils/adminSession";
+import { requireManagerSession } from "../../utils/adminSession";
 import { writeAccessLog } from "../../utils/accessLog";
 
 export default defineEventHandler(async (event) => {
-  await requireAdminSession(event);
+  await requireManagerSession(event);
   await writeAccessLog(event, true, "dashboard_access", undefined);
   const [appointments, payments, commissions] = await Promise.all([
     prisma.appointment.findMany({

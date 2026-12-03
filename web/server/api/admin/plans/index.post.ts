@@ -1,11 +1,11 @@
 import { prisma } from "../../../utils/prisma";
-import { requireAdminSession } from "../../../utils/adminSession";
+import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
 import { isValidPromo, planCreateSchema } from "../../../utils/adminCatalogSchemas";
 
 export default defineEventHandler(async (event) => {
-  await requireAdminSession(event);
+  await requireManagerSession(event);
   const parsed = planCreateSchema.safeParse(await readBody(event));
   if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do plano inválidos" });
   const data = parsed.data;

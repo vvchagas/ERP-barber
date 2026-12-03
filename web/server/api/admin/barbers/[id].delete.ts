@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { prisma } from "../../../utils/prisma";
-import { requireAdminSession } from "../../../utils/adminSession";
+import { requireOwnerAdminSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
 
 export default defineEventHandler(async (event) => {
-  await requireAdminSession(event);
+  await requireOwnerAdminSession(event);
   const id = z.string().min(1).max(191).safeParse(getRouterParam(event, "id"));
   if (!id.success) throw createError({ statusCode: 400, statusMessage: "Barbeiro inválido" });
   const barber = await prisma.barber.findUnique({ where: { id: id.data } });

@@ -1,4 +1,4 @@
-import { clearCustomerSession } from "../../utils/adminSession";
+import { clearCustomerSession } from "../../utils/customerSession";
 
 export default defineEventHandler((event) => {
   clearCustomerSession(event);

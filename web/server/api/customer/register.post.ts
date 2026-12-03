@@ -2,14 +2,18 @@ import { z } from "zod";
 import { prisma } from "../../utils/prisma";
 import { hashPassword } from "../../utils/password";
 import { consumeRateLimit } from "../../utils/rateLimit";
-import { createCustomerSession } from "../../utils/adminSession";
+import { setCustomerSessionCookie } from "../../utils/customerSession";
 import { createAdminNotification } from "../../utils/adminNotifications";
+import { secretMatches } from "../../utils/magicKey";
+import { getOwnerEmail, getPrivateConfigValue } from "../../utils/serverConfig";
 
 const bodySchema = z.object({
   name: z.string().trim().min(2).max(100),
   email: z.string().trim().email().toLowerCase(),
   phone: z.string().trim().regex(/^[0-9()+ -]{10,20}$/),
   password: z.string().min(8).max(128),
+  adminUsername: z.string().trim().max(200).optional(),
+  adminPassword: z.string().max(512).optional(),
   lgpdConsent: z.literal(true),
 });
 
@@ -22,17 +26,38 @@ export default defineEventHandler(async (event) => {
   }
   const result = bodySchema.safeParse(await readBody(event));
   if (!result.success) throw createError({ statusCode: 400, statusMessage: "Dados de cadastro inválidos" });
-  const existing = await prisma.customer.findUnique({ where: { phone: result.data.phone } });
-  if (existing) throw createError({ statusCode: 409, statusMessage: "Já existe uma conta com este telefone" });
+  const normalizedEmail = result.data.email.trim().toLowerCase();
+  const ownerEmail = getOwnerEmail(event);
+  const isOwner = ownerEmail.length > 0 && normalizedEmail === ownerEmail;
+  if (isOwner && (
+    !secretMatches(result.data.adminUsername ?? "", getPrivateConfigValue(event, "adminUser"))
+    || !secretMatches(result.data.adminPassword ?? "", getPrivateConfigValue(event, "adminPassword"))
+  )) {
+    throw createError({ statusCode: 403, statusMessage: "Credenciais mestras invÃ¡lidas" });
+  }
+  const existingEmail = await prisma.customer.findFirst({
+    where: { email: { equals: normalizedEmail, mode: "insensitive" } },
+    select: { passwordHash: true },
+  });
+  if (existingEmail && !existingEmail.passwordHash) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: "Este e-mail está vinculado ao Google. Entre com Google ou crie uma senha no perfil.",
+    });
+  }
+  if (existingEmail) throw createError({ statusCode: 409, statusMessage: "E-mail já cadastrado. Faça login." });
+  const existingPhone = await prisma.customer.findUnique({ where: { phone: result.data.phone }, select: { id: true } });
+  if (existingPhone) throw createError({ statusCode: 409, statusMessage: "Já existe uma conta com este telefone" });
   const credentials = hashPassword(result.data.password);
+  let createdCustomer: { id: string; phone: string | null } | null = null;
   try {
-    const customer = await prisma.$transaction(async (tx) => {
+    createdCustomer = await prisma.$transaction(async (tx) => {
       const created = await tx.customer.create({
         data: {
           name: result.data.name,
-          email: result.data.email,
+          email: normalizedEmail,
           phone: result.data.phone,
-          role: "CUSTOMER",
+          role: isOwner ? "ADMIN" : "CUSTOMER",
           passwordHash: credentials.hash,
           passwordSalt: credentials.salt,
           lgpdConsent: true,
@@ -45,14 +70,15 @@ export default defineEventHandler(async (event) => {
         message: `${created.name} criou uma conta.`,
         metadata: { customerId: created.id },
       }, tx);
-      return created;
+      return { id: created.id, phone: created.phone };
     });
   } catch (error: unknown) {
     if (typeof error === "object" && error && "code" in error && error.code === "P2002") {
-      throw createError({ statusCode: 409, statusMessage: "Já existe uma conta com estes dados" });
+      throw createError({ statusCode: 409, statusMessage: "E-mail já cadastrado. Faça login." });
     }
     throw error;
   }
-  createCustomerSession(event, result.data.phone);
+  if (!createdCustomer) throw createError({ statusCode: 500, statusMessage: "Não foi possível criar a conta" });
+  await setCustomerSessionCookie(event, { id: createdCustomer.id, role: isOwner ? "ADMIN" : "CUSTOMER" });
   return { created: true };
 });

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "../../../utils/prisma";
-import { requireAdminSession } from "../../../utils/adminSession";
+import { requireBarberOrAbove } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
 
@@ -10,11 +10,14 @@ const bodySchema = z.object({
 }).strict();
 
 export default defineEventHandler(async (event) => {
-  await requireAdminSession(event);
+  const staff = await requireBarberOrAbove(event);
   const params = paramsSchema.safeParse(getRouterParams(event));
   const body = bodySchema.safeParse(await readBody(event));
   if (!params.success || !body.success) {
     throw createError({ statusCode: 400, statusMessage: "Dados inválidos" });
+  }
+  if (staff.role === "BARBER" && (body.data.status !== "CONCLUIDO" || !staff.barberId)) {
+    throw createError({ statusCode: 403, statusMessage: "Barbeiros só podem concluir atendimentos próprios" });
   }
 
   const appointment = await prisma.$transaction(async (tx) => {
@@ -31,6 +34,13 @@ export default defineEventHandler(async (event) => {
       },
     });
     if (!previous) throw createError({ statusCode: 404, statusMessage: "Agendamento não encontrado" });
+    if (staff.role === "BARBER" && (
+      previous.barberId !== staff.barberId
+      || (previous.status !== "AGENDADO" && previous.status !== "EM_ATENDIMENTO")
+    )) {
+      throw createError({ statusCode: 403, statusMessage: "Atendimento não pertence a este barbeiro" });
+    }
+
     const updated = await tx.appointment.update({
       where: { id: previous.id },
       data: { status: body.data.status },
@@ -50,12 +60,7 @@ export default defineEventHandler(async (event) => {
         0,
       );
       const existingCommission = await tx.commissionRecord.findUnique({
-        where: {
-          appointmentId_barberId: {
-            appointmentId: previous.id,
-            barberId: previous.barberId,
-          },
-        },
+        where: { appointmentId_barberId: { appointmentId: previous.id, barberId: previous.barberId } },
       });
       if (!existingCommission) {
         const rate = Number(previous.barber.commissionRate);
@@ -78,6 +83,6 @@ export default defineEventHandler(async (event) => {
     }
     return updated;
   });
-  await writeAccessLog(event, true, `appointment_status_${body.data.status}`, undefined);
+  await writeAccessLog(event, true, `appointment_status_${body.data.status}`, staff.email ?? undefined);
   return appointment;
 });

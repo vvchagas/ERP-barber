@@ -1,6 +1,6 @@
 <template>
-  <main class="min-h-screen bg-(--muted-bg) px-4 pb-12 pt-24">
-    <article class="mx-auto max-w-4xl border-2 border-(--border) bg-(--surface-bg) p-6 shadow-[8px_8px_0px_#09090B]">
+  <main class="min-h-screen bg-(--bg-surface-alt) px-4 pb-12 pt-24">
+    <article class="mx-auto max-w-4xl border-2 border-(--border-color) bg-(--bg-surface) p-6 shadow-hard">
       <h1 class="text-4xl font-black">Política de Privacidade</h1>
       <div class="mt-6 space-y-5">
         <p>Coletamos somente nome, telefone, e-mail opcional e dados necessários ao agendamento, lembretes e administração de créditos.</p>

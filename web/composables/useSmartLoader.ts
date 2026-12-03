@@ -7,15 +7,21 @@ interface NetworkInformation extends EventTarget {
 export function useSmartLoader() {
   const visible = useState<boolean>("smart-loader-visible", () => false);
   const slowConnection = useState<boolean>("smart-loader-slow-connection", () => false);
+  const online = useState<boolean>("smart-loader-online", () => true);
   const visibleTasks = useState<string[]>("smart-loader-visible-tasks", () => []);
   const pendingTasks = useState<string[]>("smart-loader-pending-tasks", () => []);
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  function updateNetwork(value: { slow: boolean; isOnline: boolean }): void {
+    slowConnection.value = value.slow;
+    online.value = value.isOnline;
+  }
 
   function setSlowConnection(value: boolean): void {
     slowConnection.value = value;
   }
 
-  function begin(id: string, delayMs: number): void {
+  function begin(id: string, delayMs = 350): void {
     finish(id);
     pendingTasks.value = [...pendingTasks.value, id];
     const timer = setTimeout(() => {
@@ -24,7 +30,7 @@ export function useSmartLoader() {
         visibleTasks.value = [...visibleTasks.value, id];
       }
       visible.value = visibleTasks.value.length > 0;
-    }, delayMs);
+    }, slowConnection.value ? 0 : delayMs);
     timers.set(id, timer);
   }
 
@@ -46,6 +52,8 @@ export function useSmartLoader() {
   return {
     visible,
     slowConnection,
+    online,
+    updateNetwork,
     setSlowConnection,
     begin,
     finish,
@@ -60,6 +68,12 @@ export function isSlowConnection(): boolean {
   return Boolean(
     connection?.saveData
     || (connection?.effectiveType && slowTypes.includes(connection.effectiveType))
-    || (typeof connection?.downlink === "number" && connection.downlink < 1.5),
   );
+}
+
+export function getNetworkState(): { slow: boolean; isOnline: boolean } {
+  return {
+    slow: isSlowConnection(),
+    isOnline: typeof navigator === "undefined" ? true : navigator.onLine,
+  };
 }

@@ -1,25 +1,23 @@
 import { z } from "zod";
 import { prisma } from "../../utils/prisma";
-import { createCustomerSession, getCustomerSessionPhone } from "../../utils/adminSession";
-import { hashPassword, verifyPassword } from "../../utils/password";
+import { getCustomerSessionIdentity, setCustomerSessionCookie } from "../../utils/customerSession";
+import { getOwnerEmail } from "../../utils/serverConfig";
 
 const bodySchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   phone: z.string().trim().regex(/^[0-9()+ -]{10,20}$/).optional(),
-  email: z.string().trim().email().max(254).toLowerCase().nullable().optional(),
+  email: z.string().trim().email().max(254).toLowerCase().optional(),
   avatarUrl: z.string().max(41000).nullable().optional(),
   silentCut: z.boolean().optional(),
   favoriteBarberId: z.string().min(1).max(191).nullable().optional(),
   seniorMode: z.boolean().optional(),
   fontScale: z.enum(["100", "115", "130"]).optional(),
   theme: z.enum(["light", "dark", "high-contrast"]).optional(),
-  currentPassword: z.string().max(128).optional(),
-  newPassword: z.string().min(8).max(128).optional(),
 }).strict();
 
 export default defineEventHandler(async (event) => {
-  const phone = getCustomerSessionPhone(event);
-  if (!phone) throw createError({ statusCode: 401, statusMessage: "Sessão do cliente não encontrada" });
+  const identity = await getCustomerSessionIdentity(event);
+  if (!identity) throw createError({ statusCode: 401, statusMessage: "Sessão do cliente não encontrada" });
   const parsed = bodySchema.safeParse(await readBody(event));
   if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do perfil inválidos" });
   const data = parsed.data;
@@ -32,30 +30,30 @@ export default defineEventHandler(async (event) => {
     if (avatarBytes > 30 * 1024) throw createError({ statusCode: 413, statusMessage: "O avatar deve ter no máximo 30 KB" });
   }
 
-  const customer = await prisma.customer.findUnique({ where: { phone } });
+  const customer = await prisma.customer.findUnique({ where: { id: identity.id } });
   if (!customer || customer.anonymizedAt) throw createError({ statusCode: 401, statusMessage: "Sessão inválida" });
 
+  const ownerEmail = getOwnerEmail(event);
+  const normalizedEmail = data.email?.trim().toLowerCase();
+  if (customer.role === "ADMIN" && normalizedEmail !== undefined && normalizedEmail !== ownerEmail) {
+    throw createError({ statusCode: 403, statusMessage: "O e-mail do proprietário deve corresponder a OWNER_EMAIL" });
+  }
+  if (customer.role !== "ADMIN" && ownerEmail && normalizedEmail === ownerEmail) {
+    throw createError({ statusCode: 403, statusMessage: "Somente o proprietário pode usar o e-mail OWNER_EMAIL" });
+  }
+  if ((customer.role === "BARBER" || customer.role === "MANAGER") && data.phone && data.phone !== customer.phone) {
+    throw createError({ statusCode: 403, statusMessage: "Peça ao proprietário para alterar o telefone da equipe" });
+  }
   if (data.phone && data.phone !== customer.phone) {
     const owner = await prisma.customer.findUnique({ where: { phone: data.phone } });
     if (owner) throw createError({ statusCode: 409, statusMessage: "Este telefone já pertence a outro cliente" });
   }
-  if (data.email) {
-    const owner = await prisma.customer.findUnique({ where: { email: data.email } });
+  if (normalizedEmail) {
+    const owner = await prisma.customer.findFirst({
+      where: { email: { equals: normalizedEmail, mode: "insensitive" } },
+      select: { id: true },
+    });
     if (owner && owner.id !== customer.id) throw createError({ statusCode: 409, statusMessage: "Este e-mail já pertence a outro cliente" });
-  }
-
-  let passwordHash = customer.passwordHash;
-  let passwordSalt = customer.passwordSalt;
-  if (data.newPassword) {
-    if (!customer.passwordHash || !customer.passwordSalt || !data.currentPassword) {
-      throw createError({ statusCode: 400, statusMessage: "Informe a senha atual" });
-    }
-    if (!verifyPassword(data.currentPassword, customer.passwordSalt, customer.passwordHash)) {
-      throw createError({ statusCode: 401, statusMessage: "Senha atual incorreta" });
-    }
-    const credentials = hashPassword(data.newPassword);
-    passwordHash = credentials.hash;
-    passwordSalt = credentials.salt;
   }
 
   let updated;
@@ -63,18 +61,16 @@ export default defineEventHandler(async (event) => {
     updated = await prisma.customer.update({
       where: { id: customer.id },
       data: {
-      name: data.name,
-      phone: data.phone,
-      email: data.email,
-      avatarUrl: data.avatarUrl,
-      silentCut: data.silentCut,
-      silentPreference: data.silentCut,
-      favoriteBarberId: data.favoriteBarberId,
-      seniorMode: data.seniorMode,
-      fontScale: data.fontScale,
-      theme: data.theme,
-      passwordHash,
-        passwordSalt,
+        name: data.name,
+        phone: data.phone,
+        email: normalizedEmail,
+        avatarUrl: data.avatarUrl,
+        silentCut: data.silentCut,
+        silentPreference: data.silentCut,
+        favoriteBarberId: data.favoriteBarberId,
+        seniorMode: data.seniorMode,
+        fontScale: data.fontScale,
+        theme: data.theme,
       },
     });
   } catch (error: unknown) {
@@ -83,7 +79,9 @@ export default defineEventHandler(async (event) => {
     }
     throw error;
   }
-  if (data.phone && data.phone !== customer.phone) createCustomerSession(event, updated.phone);
+  if (data.phone && data.phone !== customer.phone) {
+    await setCustomerSessionCookie(event, { id: updated.id, role: updated.role });
+  }
 
   return {
     id: updated.id,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "../../../utils/prisma";
-import { requireAdminSession } from "../../../utils/adminSession";
+import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 
 const bodySchema = z.object({
@@ -11,7 +11,7 @@ const bodySchema = z.object({
 });
 
 export default defineEventHandler(async (event) => {
-  await requireAdminSession(event);
+  await requireManagerSession(event);
   const parsed = bodySchema.safeParse(await readBody(event));
   if (!parsed.success) {
     throw createError({ statusCode: 400, statusMessage: "Dados inválidos" });

@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { prisma } from "../../utils/prisma";
-import {
-  getCustomerSessionPhone,
-  isAdminSessionValid,
-} from "../../utils/adminSession";
+import { getStaffSession } from "../../utils/adminSession";
+import { getCustomerSessionIdentity } from "../../utils/customerSession";
 import { writeAccessLog } from "../../utils/accessLog";
 import { createAdminNotification } from "../../utils/adminNotifications";
 
@@ -25,9 +23,11 @@ const bodySchema = z.object({
 });
 
 export default defineEventHandler(async (event) => {
-  const isAdmin = await isAdminSessionValid(event);
-  const customerPhone = getCustomerSessionPhone(event);
-  if (!isAdmin && !customerPhone) {
+  const staff = await getStaffSession(event);
+  const isBarber = staff?.role === "BARBER";
+  const canOperateCash = staff?.role === "ADMIN" || staff?.role === "MANAGER" || isBarber;
+  const customerIdentity = await getCustomerSessionIdentity(event);
+  if (!canOperateCash && !customerIdentity) {
     throw createError({ statusCode: 404, statusMessage: "Página não encontrada" });
   }
   const parsed = bodySchema.safeParse(await readBody(event));
@@ -35,7 +35,16 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: "Dados de pagamento inválidos" });
   }
   const data = parsed.data;
-  if (!isAdmin && (data.method === "DINHEIRO" || data.timing !== "LIQUIDADO_AGORA")) {
+  if (isBarber && (
+    !data.appointmentId
+    || data.serviceIds
+    || data.planId
+    || data.grossAmount !== undefined
+    || staff?.barberId === null
+  )) {
+    throw createError({ statusCode: 403, statusMessage: "Barbeiros só podem cobrar comandas próprias." });
+  }
+  if (!canOperateCash && (data.method === "DINHEIRO" || data.timing !== "LIQUIDADO_AGORA")) {
     throw createError({ statusCode: 403, statusMessage: "Pagamento presencial deve ser registrado pela equipe" });
   }
   const feeRate = data.method === "CREDITO"
@@ -55,7 +64,10 @@ export default defineEventHandler(async (event) => {
       if (!appointment) {
         throw createError({ statusCode: 404, statusMessage: "Agendamento não encontrado" });
       }
-      if (!isAdmin && customerPhone !== appointment.customer.phone) {
+      if (isBarber && appointment.barberId !== staff?.barberId) {
+        throw createError({ statusCode: 403, statusMessage: "Comanda não pertence a este barbeiro." });
+      }
+      if (!canOperateCash && customerIdentity?.id !== appointment.customerId) {
         throw createError({ statusCode: 403, statusMessage: "Pagamento não autorizado" });
       }
       if (appointment.status === "FALTOU" || appointment.status === "CANCELADO") {
@@ -102,7 +114,7 @@ export default defineEventHandler(async (event) => {
         return sum + (promoCents !== null && promoCents < originalCents ? promoCents : originalCents);
       }, 0) / 100;
     } else if (data.planId) {
-      if (!customerPhone) {
+      if (!customerIdentity) {
         throw createError({ statusCode: 403, statusMessage: "Plano requer uma sessão válida do cliente" });
       }
       const plan = await tx.subscriptionPlan.findFirst({
@@ -115,7 +127,7 @@ export default defineEventHandler(async (event) => {
       const originalCents = Math.round(Number(plan.price) * 100);
       const promoCents = plan.promoPrice === null ? null : Math.round(Number(plan.promoPrice) * 100);
       gross = (promoCents !== null && promoCents < originalCents ? promoCents : originalCents) / 100;
-      const customer = await tx.customer.findUnique({ where: { phone: customerPhone } });
+      const customer = await tx.customer.findUnique({ where: { id: customerIdentity.id } });
       if (!customer) {
         throw createError({ statusCode: 404, statusMessage: "Cliente não encontrado" });
       }
@@ -132,7 +144,7 @@ export default defineEventHandler(async (event) => {
       }
       purchasePlanId = plan.id;
       subscriptionPlan = { ...plan, customerId: customer.id };
-    } else if (isAdmin && data.grossAmount) {
+    } else if (canOperateCash && data.grossAmount) {
       gross = Math.round(data.grossAmount * 100) / 100;
     } else {
       throw createError({ statusCode: 400, statusMessage: "Informe uma comanda, serviços ou plano" });
@@ -155,7 +167,7 @@ export default defineEventHandler(async (event) => {
       ? (amountReceivedCents - grossCents) / 100
       : 0;
 
-    const paymentStatus = isAdmin
+    const paymentStatus = canOperateCash
       ? data.method === "PIX" && data.timing === "PRESENCIAL_BALCAO" ? "PENDENTE" : "CONFIRMADO"
       : "PENDENTE";
     const payment = await tx.paymentTransaction.create({

@@ -14,6 +14,7 @@ const barberBaseSchema = z.object({
   name: z.string().trim().min(2).max(100),
   specialty: z.string().trim().min(2).max(120),
   bio: z.string().trim().max(1000),
+  phone: z.string().trim().regex(/^[0-9()+ -]{10,20}$/).nullable().optional(),
   photoUrl: photoUrlSchema,
 }).strict();
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "../../../utils/prisma";
-import { requireAdminSession } from "../../../utils/adminSession";
+import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 
 const querySchema = z.object({
@@ -13,12 +13,13 @@ const querySchema = z.object({
     "CUSTOMER_NEW",
     "VIP_SUBSCRIBED",
     "TEAM_UPDATE",
+    "SECURITY_ALERT",
   ]).optional(),
   take: z.coerce.number().int().min(1).max(100).default(50),
 });
 
 export default defineEventHandler(async (event) => {
-  await requireAdminSession(event);
+  await requireManagerSession(event);
   await writeAccessLog(event, true, "admin_notifications_list", "admin-session");
   const parsed = querySchema.safeParse(getQuery(event));
   if (!parsed.success) {

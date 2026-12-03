@@ -1,0 +1,175 @@
+import { timingSafeEqual } from "node:crypto";
+import { sendNotification, setVapidDetails } from "web-push";
+import { prisma } from "../../utils/prisma";
+import { getOwnerEmail } from "../../utils/serverConfig";
+import { signQuickAction } from "../../utils/quickAction";
+
+const TIME_ZONE = "America/Sao_Paulo";
+const WINDOW_MIN_MS = 105 * 60_000; // 1h45
+const WINDOW_MAX_MS = 135 * 60_000; // 2h15
+const SHOP_ADDRESS = "Rua das Barbearias, 100 — Centro, São Paulo/SP";
+
+const env = (name: string): string => (process.env[name] ?? "").trim();
+const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+function isAuthorized(header: string | undefined): boolean {
+  const secret = env("CRON_SECRET");
+  const expected = `Bearer ${secret}`;
+  const actual = header ?? "";
+  return secret.length > 0 && actual.length === expected.length
+    && timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+
+async function sendEmail(apiKey: string, to: string, subject: string, html: string): Promise<boolean> {
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: env("RESEND_FROM") || "NAVALHA & CORTE <onboarding@resend.dev>",
+        to: [to],
+        subject,
+        html,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) console.error("[REMINDER_EMAIL_FAIL]", response.status);
+    return response.ok;
+  } catch (error: unknown) {
+    console.error("[REMINDER_EMAIL_FAIL]", error instanceof Error ? error.name : "unknown");
+    return false;
+  }
+}
+
+function buildEmail(input: {
+  customer: string;
+  barber: string;
+  services: string;
+  when: string;
+  confirmUrl: string;
+  cancelUrl: string;
+}): string {
+  const box = "border:3px solid #000000;padding:16px;margin:0 0 16px 0;";
+  const button = "display:inline-block;border:3px solid #000000;padding:12px 18px;font-weight:900;text-decoration:none;color:#000000;";
+  return `<div style="font-family:Arial,Helvetica,sans-serif;background:#FFFFFF;color:#000000;max-width:560px;margin:0 auto;padding:16px;">
+<h1 style="${box}background:#F59E0B;margin:0 0 16px 0;font-size:22px;">NAVALHA &amp; CORTE · LEMBRETE</h1>
+<div style="${box}">
+<p style="margin:0 0 8px 0;">Olá, <strong>${escapeHtml(input.customer)}</strong>! Seu horário é daqui a cerca de 2 horas.</p>
+<p style="margin:0;"><strong>Barbeiro:</strong> ${escapeHtml(input.barber)}<br><strong>Serviço:</strong> ${escapeHtml(input.services)}<br><strong>Quando:</strong> ${escapeHtml(input.when)}<br><strong>Endereço:</strong> ${escapeHtml(SHOP_ADDRESS)}</p>
+</div>
+<p style="margin:0 0 16px 0;"><a href="${input.confirmUrl}" style="${button}background:#22C55E;">CONFIRMAR PRESENÇA</a> <a href="${input.cancelUrl}" style="${button}background:#FFFFFF;">NÃO VOU CONSEGUIR (LIBERAR VAGA)</a></p>
+</div>`;
+}
+
+export default defineEventHandler(async (event) => {
+  if (!isAuthorized(getHeader(event, "authorization"))) {
+    throw createError({ statusCode: 401, statusMessage: "Não autorizado." });
+  }
+
+  const resendKey = env("RESEND_API_KEY");
+  const vapidPublic = env("VAPID_PUBLIC_KEY");
+  const vapidPrivate = env("VAPID_PRIVATE_KEY");
+  const pushEnabled = Boolean(vapidPublic && vapidPrivate);
+  if (!resendKey) console.warn("[REMINDER_WARN] RESEND_API_KEY ausente: canal de e-mail desativado.");
+  if (!pushEnabled) console.warn("[REMINDER_WARN] VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY ausentes: Web Push desativado.");
+  const siteUrl = String(useRuntimeConfig(event).public.siteUrl).replace(/\/$/, "");
+  if (pushEnabled) {
+    const ownerEmail = getOwnerEmail(event);
+    setVapidDetails(env("VAPID_SUBJECT") || (ownerEmail ? `mailto:${ownerEmail}` : siteUrl), vapidPublic, vapidPrivate);
+  }
+
+  const now = Date.now();
+  const appointments = await prisma.appointment.findMany({
+    where: {
+      status: "AGENDADO",
+      reminderSentAt: null,
+      scheduledAt: { gte: new Date(now + WINDOW_MIN_MS), lte: new Date(now + WINDOW_MAX_MS) },
+      customer: { anonymizedAt: null },
+    },
+    select: {
+      id: true,
+      scheduledAt: true,
+      customer: {
+        select: {
+          name: true,
+          email: true,
+          pushSubscriptions: { select: { id: true, endpoint: true, p256dh: true, auth: true } },
+        },
+      },
+      barber: { select: { name: true } },
+      services: { select: { service: { select: { name: true } } } },
+    },
+    orderBy: { scheduledAt: "asc" },
+    take: 200,
+  });
+
+  const fullDate = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, dateStyle: "full", timeStyle: "short" });
+  const shortTime = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit" });
+  const summary = { found: appointments.length, emailed: 0, pushed: 0, released: 0 };
+
+  for (const appointment of appointments) {
+    // Reserva antes de enviar: duas execuções simultâneas do cron não duplicam o aviso.
+    const claimed = await prisma.appointment.updateMany({
+      where: { id: appointment.id, reminderSentAt: null },
+      data: { reminderSentAt: new Date() },
+    });
+    if (claimed.count !== 1) continue;
+
+    let emailed = false;
+    let pushed = 0;
+    try {
+      if (resendKey) {
+        const link = (action: "confirm" | "cancel") =>
+          `${siteUrl}/api/appointments/quick-action?id=${appointment.id}&action=${action}&sig=${signQuickAction(event, appointment.id, action)}`;
+        emailed = await sendEmail(
+          resendKey,
+          appointment.customer.email,
+          `Lembrete: seu horário às ${shortTime.format(appointment.scheduledAt)} na NAVALHA & CORTE`,
+          buildEmail({
+            customer: appointment.customer.name,
+            barber: appointment.barber.name,
+            services: appointment.services.map((item) => item.service.name).join(", "),
+            when: fullDate.format(appointment.scheduledAt),
+            confirmUrl: link("confirm"),
+            cancelUrl: link("cancel"),
+          }),
+        );
+      }
+      if (pushEnabled) {
+        const payload = JSON.stringify({
+          title: "NAVALHA & CORTE",
+          body: `Seu horário com ${appointment.barber.name} é às ${shortTime.format(appointment.scheduledAt)}.`,
+          url: "/",
+        });
+        for (const subscription of appointment.customer.pushSubscriptions) {
+          try {
+            await sendNotification(
+              { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
+              payload,
+              { TTL: 3600 },
+            );
+            pushed += 1;
+          } catch (error: unknown) {
+            const status = (error as { statusCode?: number }).statusCode;
+            if (status === 404 || status === 410) {
+              await prisma.pushSubscription.deleteMany({ where: { id: subscription.id } });
+            } else {
+              console.error("[REMINDER_PUSH_FAIL]", status ?? "sem-status");
+            }
+          }
+        }
+      }
+    } catch (error: unknown) {
+      console.error("[REMINDER_FAIL]", appointment.id, error instanceof Error ? error.message : "unknown");
+    }
+
+    if (emailed) summary.emailed += 1;
+    summary.pushed += pushed;
+    if (!emailed && pushed === 0) {
+      // Nada saiu: libera a reserva para a próxima execução (a janela dura 30 min).
+      await prisma.appointment.updateMany({ where: { id: appointment.id }, data: { reminderSentAt: null } });
+      summary.released += 1;
+    }
+  }
+  return summary;
+});

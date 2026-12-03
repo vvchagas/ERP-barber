@@ -26,12 +26,21 @@ export default defineNuxtConfig({
   },
 
   runtimeConfig: {
+    adminUser: process.env.ADMIN_USER?.trim() || "",
+    adminPassword: process.env.ADMIN_PASSWORD?.trim() || "",
+    adminSessionSecret: process.env.ADMIN_SESSION_SECRET?.trim() || "",
+    sessionSecret: process.env.SESSION_SECRET?.trim() || "",
+    magicKey: process.env.MAGIC_KEY?.trim() || "",
+    ownerEmail: process.env.OWNER_EMAIL?.trim().toLowerCase() || "",
+    googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || "",
+    googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || "",
     public: {
       siteUrl,
       barberShopName: "NAVALHA & CORTE",
-      googleClientId: process.env.GOOGLE_CLIENT_ID || "",
+      googleOAuthEnabled: Boolean(process.env.GOOGLE_CLIENT_ID?.trim()),
       appleClientId: process.env.APPLE_CLIENT_ID || "",
       pixKey: process.env.NUXT_PUBLIC_PIX_KEY || "",
+      vapidPublicKey: process.env.VAPID_PUBLIC_KEY?.trim() || "",
     },
   },
 

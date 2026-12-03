@@ -1,12 +1,12 @@
 import { prisma } from "../../utils/prisma";
-import { getCustomerSessionPhone } from "../../utils/adminSession";
+import { getCustomerSessionIdentity } from "../../utils/customerSession";
 
 export default defineEventHandler(async (event) => {
-  const phone = getCustomerSessionPhone(event);
-  if (!phone) throw createError({ statusCode: 401, statusMessage: "Sessão do cliente não encontrada" });
+  const identity = await getCustomerSessionIdentity(event);
+  if (!identity) throw createError({ statusCode: 401, statusMessage: "Sessão do cliente não encontrada" });
 
   const customer = await prisma.customer.findUnique({
-    where: { phone },
+    where: { id: identity.id },
     include: {
       subscriptions: {
         where: { active: true, expiresAt: { gt: new Date() } },

@@ -2,7 +2,8 @@ import { z } from "zod";
 import { prisma } from "../../utils/prisma";
 import { verifyPassword } from "../../utils/password";
 import { consumeRateLimit } from "../../utils/rateLimit";
-import { createCustomerSession } from "../../utils/adminSession";
+import { setCustomerSessionCookie } from "../../utils/customerSession";
+import { getOwnerEmail } from "../../utils/serverConfig";
 
 const bodySchema = z.object({
   email: z.string().trim().email().toLowerCase(),
@@ -18,12 +19,30 @@ export default defineEventHandler(async (event) => {
   }
   const result = bodySchema.safeParse(await readBody(event));
   if (!result.success) throw createError({ statusCode: 400, statusMessage: "Dados de login inválidos" });
+  const normalizedEmail = result.data.email.trim().toLowerCase();
   const customer = await prisma.customer.findFirst({
-    where: { email: { equals: result.data.email, mode: "insensitive" } },
+    where: { email: { equals: normalizedEmail, mode: "insensitive" }, anonymizedAt: null },
   });
-  if (!customer?.passwordHash || !customer.passwordSalt || !verifyPassword(result.data.password, customer.passwordSalt, customer.passwordHash)) {
+  if (customer && !customer.passwordHash) {
+    throw createError({
+      statusCode: 401,
+      statusMessage: "Esta conta está vinculada ao Google. Entre com o botão Continuar com Google ou defina uma senha nas configurações.",
+    });
+  }
+  if (
+    !customer
+    || !customer.passwordHash
+    || !customer.passwordSalt
+    || !verifyPassword(result.data.password, customer.passwordSalt, customer.passwordHash)
+  ) {
     throw createError({ statusCode: 401, statusMessage: "E-mail ou senha inválidos" });
   }
-  createCustomerSession(event, customer.phone);
+  const ownerEmail = getOwnerEmail(event);
+  let role = customer.role;
+  if (ownerEmail && customer.email.trim().toLowerCase() === ownerEmail && role !== "ADMIN") {
+    const updated = await prisma.customer.update({ where: { id: customer.id }, data: { role: "ADMIN" }, select: { role: true } });
+    role = updated.role;
+  }
+  await setCustomerSessionCookie(event, { id: customer.id, role });
   return { authenticated: true };
 });

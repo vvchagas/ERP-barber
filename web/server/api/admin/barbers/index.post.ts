@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { prisma } from "../../../utils/prisma";
-import { requireAdminSession } from "../../../utils/adminSession";
+import { requireOwnerAdminSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
 import { barberCreateSchema } from "../../../utils/adminCatalogSchemas";
 
 export default defineEventHandler(async (event) => {
-  await requireAdminSession(event);
+  await requireOwnerAdminSession(event);
   const parsed = barberCreateSchema.safeParse(await readBody(event));
   if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do barbeiro inválidos" });
   const barber = await prisma.barber.create({ data: parsed.data });

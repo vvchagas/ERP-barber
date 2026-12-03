@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "../../../../utils/prisma";
-import { requireAdminSession } from "../../../../utils/adminSession";
+import { requireOwnerAdminSession } from "../../../../utils/adminSession";
 import { writeAccessLog } from "../../../../utils/accessLog";
 
 const paramSchema = z.object({ id: z.string().min(1).max(191) });
 
 export default defineEventHandler(async (event) => {
-  await requireAdminSession(event);
+  await requireOwnerAdminSession(event);
   const params = paramSchema.safeParse(getRouterParam(event, "id") ? { id: getRouterParam(event, "id") } : {});
   if (!params.success) throw createError({ statusCode: 400, statusMessage: "Cliente inválido" });
 
@@ -21,7 +21,7 @@ export default defineEventHandler(async (event) => {
     data: {
       name: `Cliente anonimizado ${anonymousHash.slice(0, 8)}`,
       phone: `anon-${anonymousHash.slice(0, 24)}`,
-      email: null,
+      email: `anon-${anonymousHash}@anonymized.invalid`,
       notes: "",
       passwordHash: null,
       passwordSalt: null,
@@ -32,6 +32,7 @@ export default defineEventHandler(async (event) => {
     where: { customerId: customer.id },
     data: { notes: "" },
   });
+  await prisma.pushSubscription.deleteMany({ where: { customerId: customer.id } });
   await writeAccessLog(event, true, "customer_anonymized", undefined);
   return { anonymized: true };
 });

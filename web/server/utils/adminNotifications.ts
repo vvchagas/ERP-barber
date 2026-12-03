@@ -10,7 +10,8 @@ type NotificationInput = {
     | "PAYMENT_TEST"
     | "CUSTOMER_NEW"
     | "VIP_SUBSCRIBED"
-    | "TEAM_UPDATE";
+    | "TEAM_UPDATE"
+    | "SECURITY_ALERT";
   title: string;
   message: string;
   metadata?: Prisma.InputJsonValue;

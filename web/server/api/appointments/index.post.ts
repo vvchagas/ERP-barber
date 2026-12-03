@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "../../utils/prisma";
-import { getCustomerSessionPhone } from "../../utils/adminSession";
+import { getCustomerSessionIdentity } from "../../utils/customerSession";
 import { createAdminNotification } from "../../utils/adminNotifications";
 
 const bodySchema = z.object({
@@ -15,8 +15,8 @@ const bodySchema = z.object({
 }).strict();
 
 export default defineEventHandler(async (event) => {
-  const customerPhone = getCustomerSessionPhone(event);
-  if (!customerPhone) {
+  const customerIdentity = await getCustomerSessionIdentity(event);
+  if (!customerIdentity) {
     throw createError({ statusCode: 401, statusMessage: "Entre na sua conta para agendar" });
   }
   const result = bodySchema.safeParse(await readBody(event));
@@ -43,20 +43,30 @@ export default defineEventHandler(async (event) => {
 
     const duration = services.reduce((total, service) => total + service.durationMin, 0);
     const start = new Date(data.scheduledAt);
-    if (Number.isNaN(start.getTime()) || start.getTime() <= Date.now()) {
-      throw createError({ statusCode: 400, statusMessage: "Não é possível agendar em um horário passado" });
+    if (Number.isNaN(start.getTime()) || start.getTime() <= Date.now() + 15 * 60_000) {
+      throw createError({ statusCode: 400, statusMessage: "O horário deve estar ao menos 15 minutos no futuro." });
     }
     const saoPauloParts = new Intl.DateTimeFormat("en-US", {
       timeZone: "America/Sao_Paulo",
       weekday: "short",
       hour: "2-digit",
       minute: "2-digit",
+      second: "2-digit",
       hour12: false,
     }).formatToParts(start);
     const weekday = saoPauloParts.find((part) => part.type === "weekday")?.value;
     const hour = Number(saoPauloParts.find((part) => part.type === "hour")?.value ?? "0");
     const minute = Number(saoPauloParts.find((part) => part.type === "minute")?.value ?? "0");
-    if (weekday === "Sun" || hour < 8 || hour >= 19 || (hour === 18 && minute > 30)) {
+    const second = Number(saoPauloParts.find((part) => part.type === "second")?.value ?? "0");
+    if (
+      weekday === "Sun"
+      || hour < 8
+      || hour >= 19
+      || (hour === 18 && minute > 30)
+      || minute % 30 !== 0
+      || second !== 0
+      || start.getUTCMilliseconds() !== 0
+    ) {
       throw createError({ statusCode: 400, statusMessage: "Horário fora do funcionamento" });
     }
     const end = new Date(start.getTime() + duration * 60_000);
@@ -71,10 +81,7 @@ export default defineEventHandler(async (event) => {
     if (endHour > 19 || (endHour === 19 && endMinute > 0)) {
       throw createError({ statusCode: 400, statusMessage: "O serviço ultrapassa o horário de funcionamento" });
     }
-    await tx.$executeRawUnsafe(
-      "SELECT pg_advisory_xact_lock(hashtext($1))",
-      `appointment:${data.barberId}:${start.toISOString().slice(0, 10)}`,
-    );
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`appointment:barber:${data.barberId}:${start.toISOString().slice(0, 10)}`}))`;
 
     const conflict = await tx.appointment.findFirst({
       where: {
@@ -90,11 +97,24 @@ export default defineEventHandler(async (event) => {
     }
 
     const customer = await tx.customer.findUnique({
-      where: { phone: customerPhone },
+      where: { id: customerIdentity.id },
       select: { id: true, name: true, anonymizedAt: true },
     });
     if (!customer || customer.anonymizedAt) {
       throw createError({ statusCode: 401, statusMessage: "Sessão do cliente inválida" });
+    }
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`appointment:customer:${customer.id}`}))`;
+    const duplicateCustomerAppointment = await tx.appointment.findFirst({
+      where: {
+        customerId: customer.id,
+        status: { in: ["AGENDADO", "EM_ATENDIMENTO"] },
+        scheduledAt: { lt: end },
+        endsAt: { gt: start },
+      },
+      select: { id: true },
+    });
+    if (duplicateCustomerAppointment) {
+      throw createError({ statusCode: 409, statusMessage: "Você já possui um agendamento ativo neste horário" });
     }
 
     if (data.usePlanCredit) {

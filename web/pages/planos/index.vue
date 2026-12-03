@@ -10,7 +10,8 @@ interface Plan {
   beardCredits: number;
 }
 
-const { data: plans, pending: plansPending } = await useFetch<Plan[]>("/api/plans");
+const { data: plans, pending: plansPending, error: plansError } = await useFetch<Plan[]>("/api/plans");
+if (plansError.value) console.error("[PLANS_FETCH_FAIL]", plansError.value);
 const { customer, refreshSession } = useCustomerAuth();
 const { reveal } = useScrollReveal();
 const activeSubscriptions = computed(() => customer.value?.subscriptions.filter((subscription) =>
@@ -30,20 +31,21 @@ function formatPrice(value: number): string {
 </script>
 
 <template>
-  <main class="min-h-screen bg-(--muted-bg) px-4 pb-12 pt-24">
+  <main class="min-h-screen bg-(--bg-surface-alt) px-4 pb-12 pt-24">
     <div class="mx-auto max-w-7xl">
       <h1 class="text-4xl font-black">Planos mensais VIP</h1>
-      <aside class="mt-6 border-2 border-(--border) bg-[#F59E0B] p-4 text-[#09090B]">
+      <aside class="mt-6 border-2 border-(--border-color) bg-(--accent-primary) p-4 text-(--text-on-accent)">
         <strong>Regras:</strong> créditos válidos por 30 dias • atendimento de segunda a sábado, das 08h às 19h • cancelamento até 2h antes para não perder crédito.
       </aside>
-      <aside v-if="availableCredits > 0" class="mt-5 border-2 border-[#09090B] bg-[#16A34A] p-4 font-black text-[#09090B] shadow-[4px_4px_0px_#09090B]" role="status">
+      <aside v-if="availableCredits > 0" class="mt-5 border-2 border-(--border-color) bg-(--success-primary) p-4 font-black text-(--text-on-accent) shadow-hard-sm" role="status">
         Você possui {{ availableCredits }} créditos ativos no seu Plano{{ nextExpiry ? ` — válidos até ${new Date(nextExpiry).toLocaleDateString("pt-BR")}` : "" }}.
         <NuxtLink to="/agendamento" class="ml-2 underline">Agendar atendimento</NuxtLink>
       </aside>
       <div class="mt-6 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
         <BrutalSkeleton v-if="plansPending" variant="card" :count="4" class="md:col-span-2 lg:col-span-4" />
-        <article v-for="plan in plans" :key="plan.id" :ref="reveal" class="relative border-2 border-(--border) bg-(--surface-bg) p-5 shadow-[8px_8px_0px_#09090B]">
-          <span v-if="plan.promoPrice !== null && plan.promoPrice < plan.price" class="absolute right-2 top-2 border-2 border-[#09090B] bg-[#DC2626] px-2 py-1 text-xs font-black uppercase tracking-wider text-white">{{ plan.promoLabel || "PROMOÇÃO" }}</span>
+        <p v-if="plansError" role="alert" class="md:col-span-2 lg:col-span-4 border-2 border-(--border-color) bg-(--warning-primary) p-5 font-black text-(--text-on-accent)">Não foi possível carregar os planos agora. Atualize a página em instantes.</p>
+        <article v-for="plan in plans" :key="plan.id" :ref="reveal" class="relative border-2 border-(--border-color) bg-(--bg-surface) p-5 shadow-hard">
+          <span v-if="plan.promoPrice !== null && plan.promoPrice < plan.price" class="absolute right-2 top-2 border-2 border-(--border-color) bg-(--danger-primary) px-2 py-1 text-xs font-black uppercase tracking-wider text-(--text-inverse)">{{ plan.promoLabel || "PROMOÇÃO" }}</span>
           <h2 class="text-2xl font-black">{{ plan.name }}</h2>
           <p class="mt-3 min-h-12">{{ plan.description }}</p>
           <p class="mt-4 font-black">{{ plan.cutCredits ? `${plan.cutCredits} cortes` : "" }} {{ plan.cutCredits && plan.beardCredits ? "+" : "" }} {{ plan.beardCredits ? `${plan.beardCredits} barbas` : "" }}</p>
@@ -51,8 +53,8 @@ function formatPrice(value: number): string {
             <span v-if="plan.promoPrice !== null && plan.promoPrice < plan.price" class="font-bold line-through opacity-60">{{ formatPrice(plan.price) }}</span>
             <p class="text-3xl font-black">{{ formatPrice(plan.promoPrice !== null && plan.promoPrice < plan.price ? plan.promoPrice : plan.price) }}<span class="text-base">/mês</span></p>
           </div>
-          <p class="mt-3 border-t-2 border-(--border) pt-3 text-sm font-bold">Créditos válidos por 30 dias.</p>
-          <NuxtLink :to="planLink(plan.id)" class="mt-5 flex min-h-14 items-center justify-center border-2 border-[#09090B] bg-[#F59E0B] px-4 font-black text-[#09090B] shadow-[4px_4px_0px_#09090B]">Assinar plano</NuxtLink>
+          <p class="mt-3 border-t-2 border-(--border-color) pt-3 text-sm font-bold">Créditos válidos por 30 dias.</p>
+          <NuxtLink :to="planLink(plan.id)" class="mt-5 flex min-h-14 items-center justify-center border-2 border-(--border-color) bg-(--accent-primary) px-4 font-black text-(--text-on-accent) shadow-hard-sm">Assinar plano</NuxtLink>
         </article>
       </div>
     </div>

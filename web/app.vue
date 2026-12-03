@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-(--page-bg) text-(--fg)">
+  <div class="min-h-screen bg-(--bg-page) text-(--text-primary)">
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>

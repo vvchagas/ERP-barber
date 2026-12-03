@@ -43,6 +43,14 @@ enum AdminNotificationType {
   CUSTOMER_NEW
   VIP_SUBSCRIBED
   TEAM_UPDATE
+  SECURITY_ALERT
+}
+
+enum CustomerRole {
+  CUSTOMER
+  BARBER
+  MANAGER
+  ADMIN
 }
 
 model AdminUser {
@@ -88,6 +96,8 @@ model Barber {
   bio               String             @default("")
   photoUrl          String?
   phone             String?
+  customerId        String?            @unique
+  customer          Customer?           @relation(fields: [customerId], references: [id], onDelete: SetNull)
   commissionRate    Decimal            @default(0.3000) @db.Decimal(5, 4)
   active            Boolean            @default(true)
   createdAt         DateTime           @default(now())
@@ -136,10 +146,13 @@ model SubscriptionPlan {
 
 model Customer {
   id               String                 @id @default(cuid())
-  role             String                 @default("CUSTOMER")
+  role             CustomerRole           @default(CUSTOMER)
+  inviteFailedAttempts Int                 @default(0)
+  inviteLockedUntil DateTime?
   name             String
-  phone            String                 @unique
-  email            String?                @unique
+  phone            String?                @unique
+  email            String                 @unique
+  googleId         String?                @unique
   avatarUrl        String?
   passwordHash     String?
   passwordSalt     String?
@@ -160,22 +173,34 @@ model Customer {
   updatedAt        DateTime               @updatedAt
   appointments     Appointment[]
   subscriptions    CustomerSubscription[]
+  barberProfile    Barber?
+  invitesCreated   RoleInvite[]           @relation("RoleInviteCreator")
+  invitesUsed      RoleInvite[]           @relation("RoleInviteRedeemer")
+  pushSubscriptions PushSubscription[]
 
   @@index([subscriptionId])
   @@index([name])
 }
 
-model RoleInvitePin {
+model RoleInvite {
   id                  String       @id @default(cuid())
-  pinHash             String       @unique
-  targetRole          String
+  codeHash            String       @unique
+  targetRole          RoleInviteRole
+  failedAttempts      Int          @default(0)
   createdByCustomerId String
   usedByCustomerId   String?
+  createdBy           Customer     @relation("RoleInviteCreator", fields: [createdByCustomerId], references: [id], onDelete: Cascade)
+  usedBy              Customer?    @relation("RoleInviteRedeemer", fields: [usedByCustomerId], references: [id], onDelete: SetNull)
   expiresAt           DateTime
   usedAt              DateTime?
   createdAt           DateTime     @default(now())
 
   @@index([targetRole, usedAt, expiresAt])
+}
+
+enum RoleInviteRole {
+  BARBER
+  MANAGER
 }
 
 model RateLimitBucket {
@@ -217,7 +242,7 @@ model Appointment {
   notes                  String               @default("")
   noConversation         Boolean              @default(false)
   paymentTiming          PaymentTiming        @default(PRESENCIAL_BALCAO)
-  whatsappReminderSentAt DateTime?
+  reminderSentAt         DateTime?            @map("whatsappReminderSentAt")
   createdAt              DateTime             @default(now())
   updatedAt              DateTime             @updatedAt
   services               AppointmentService[]
@@ -289,4 +314,16 @@ model CommissionRecord {
   @@index([barberId])
   @@index([paid])
   @@index([createdAt])
+}
+
+model PushSubscription {
+  id         String    @id @default(cuid())
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  endpoint   String    @unique
+  p256dh     String
+  auth       String
+  createdAt  DateTime  @default(now())
+
+  @@index([customerId])
 }

@@ -1,5 +1,5 @@
 <template>
-  <footer class="border-t-2 border-[#09090B] bg-[#09090B] px-4 py-10 text-white">
+  <footer class="border-t-2 border-(--border-color) bg-(--bg-inverse) px-4 py-10 text-(--text-inverse)">
     <div class="mx-auto grid max-w-7xl gap-8 md:grid-cols-2 lg:grid-cols-4">
       <section>
         <img src="/logo-navalha-corte.svg" alt="NAVALHA & CORTE" class="h-11 w-auto" loading="lazy" decoding="async">
@@ -21,7 +21,7 @@
           <NuxtLink to="/privacidade">Privacidade</NuxtLink>
           <NuxtLink to="/termos">Termos</NuxtLink>
         </nav>
-        <p class="mt-4 border-2 border-[#F59E0B] px-3 py-2 text-sm font-black">LGPD • Dados protegidos</p>
+        <p class="mt-4 border-2 border-(--accent-primary) px-3 py-2 text-sm font-black">LGPD • Dados protegidos</p>
       </section>
     </div>
   </footer>
