@@ -12,7 +12,7 @@ const bodySchema = z.object({
 }).strict();
 
 export default defineEventHandler(async (event) => {
-  const ip = getRequestIP(event) || "unknown";
+  const ip = getRequestIP(event, { xForwardedFor: true }) || "unknown";
   const rate = await consumeRateLimit(`customer-login:${ip}`);
   if (!rate.allowed) {
     setResponseHeader(event, "Retry-After", rate.retryAfterSeconds);

@@ -34,6 +34,11 @@ export default defineEventHandler(async (event) => {
       if (!barberId) {
         throw createError({ statusCode: 400, statusMessage: "Selecione o perfil de barbeiro que será vinculado." });
       }
+      // Valida antes do claim: barberId inexistente violaria a FK de selectedBarberId (500).
+      const available = await tx.orm.public.Barber.where({ id: barberId, active: true, customerId: null }).select("id").first();
+      if (!available) {
+        throw createError({ statusCode: 409, statusMessage: "O perfil de barbeiro não está disponível para vinculação." });
+      }
     }
 
     const claimed = await tx.orm.public.RoleInvite.where({
@@ -59,7 +64,7 @@ export default defineEventHandler(async (event) => {
     }
 
     await tx.orm.public.AccessLog.create({
-        ip: getRequestIP(event) || "unknown",
+        ip: getRequestIP(event, { xForwardedFor: true }) || "unknown",
         userAgent: getHeader(event, "user-agent") || "unknown",
         username: owner.email,
         authorized: true,

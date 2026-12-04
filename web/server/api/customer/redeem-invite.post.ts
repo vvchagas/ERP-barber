@@ -17,10 +17,12 @@ export default defineEventHandler(async (event) => {
   if (!parsed.success) {
     throw createError({ statusCode: 400, statusMessage: "Use o formato NC-XXXX-XXXX." });
   }
-  const ip = getRequestIP(event) || "unknown";
+  const ip = getRequestIP(event, { xForwardedFor: true }) || "unknown";
   const rate = await consumeRateLimit(`redeem-invite:${identity.id}:${ip}`, 5, 15 * 60 * 1000);
-  if (!rate.allowed) {
-    setResponseHeader(event, "Retry-After", rate.retryAfterSeconds);
+  // Teto por IP: impede trocar de conta para contornar o limite por conta.
+  const ipRate = rate.allowed ? await consumeRateLimit(`redeem-invite-ip:${ip}`, 15, 15 * 60 * 1000) : rate;
+  if (!ipRate.allowed) {
+    setResponseHeader(event, "Retry-After", ipRate.retryAfterSeconds);
     throw createError({ statusCode: 429, statusMessage: "Muitas tentativas. Aguarde." });
   }
 
@@ -68,9 +70,6 @@ export default defineEventHandler(async (event) => {
         await tx.orm.public.RoleInvite.where({ id: invite.id }).updateAndCount((row, { fns }) => ({
           failedAttempts: fns.raw`${row.failedAttempts} + 1`.returns("pg/int4@1"),
         }));
-      }
-      if (isLocked) {
-        await tx.orm.public.RoleInvite.where((row) => and(row.status.eq("ACTIVE"), row.usedAt.eq(null), row.expiresAt.gt(now))).updateAndCount({ status: "REVOKED", expiresAt: now });
       }
       await tx.orm.public.AccessLog.create({
           ip,

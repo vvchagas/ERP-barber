@@ -157,11 +157,12 @@ export async function getCustomerSessionIdentity(event: H3Event): Promise<Custom
     ? await db.orm.public.Barber.where({ customerId: customer.id }).select("id", "active").first()
     : null;
   const barberId = barber?.active ? barber.id : null;
-  if (customer.role === "BARBER" && !barberId) return null;
+  // BARBER sem perfil ativo vinculado perde só o privilégio: continua cliente (não vira 401 em tudo).
+  const role: CustomerRole = customer.role === "BARBER" && !barberId ? "CUSTOMER" : (customer.role as CustomerRole);
 
   return {
     id: customer.id,
-    role: customer.role as CustomerRole,
+    role,
     barberId,
     phone: customer.phone,
   };

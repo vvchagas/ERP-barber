@@ -11,7 +11,7 @@ const bodySchema = z.object({
 }).strict();
 
 export default defineEventHandler(async (event) => {
-  const limit = await consumeRateLimit(`quick-action:${getRequestIP(event) || "unknown"}`, 20, 15 * 60 * 1000);
+  const limit = await consumeRateLimit(`quick-action:${getRequestIP(event, { xForwardedFor: true }) || "unknown"}`, 20, 15 * 60 * 1000);
   if (!limit.allowed) {
     setResponseHeader(event, "Retry-After", limit.retryAfterSeconds);
     throw createError({ statusCode: 429, statusMessage: "Muitas tentativas. Aguarde." });

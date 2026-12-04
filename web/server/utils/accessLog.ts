@@ -9,7 +9,7 @@ export async function writeAccessLog(
   username?: string,
 ): Promise<void> {
   await db.orm.public.AccessLog.create({
-      ip: getRequestIP(event) || "unknown",
+      ip: getRequestIP(event, { xForwardedFor: true }) || "unknown",
       userAgent: getHeader(event, "user-agent") || "unknown",
       username: username || null,
       authorized,

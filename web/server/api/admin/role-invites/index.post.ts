@@ -12,7 +12,7 @@ const bodySchema = z.object({
 
 export default defineEventHandler(async (event) => {
   const owner = await requireOwnerAdmin(event);
-  const ip = getRequestIP(event) || "unknown";
+  const ip = getRequestIP(event, { xForwardedFor: true }) || "unknown";
   const limit = await consumeRateLimit(`role-invite-create:${owner.id}:${ip}`, 3, 15 * 60 * 1000);
   if (!limit.allowed) {
     setResponseHeader(event, "Retry-After", limit.retryAfterSeconds);

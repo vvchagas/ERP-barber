@@ -1,6 +1,9 @@
 import tailwindcss from "@tailwindcss/vite";
 
-const configuredSiteUrl = process.env.NUXT_PUBLIC_SITE_URL || "http://127.0.0.1:3000";
+// Vercel injeta o host sem protocolo; em Preview/produção nunca cair em localhost.
+const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
+const configuredSiteUrl = process.env.NUXT_PUBLIC_SITE_URL
+  || (vercelHost ? `https://${vercelHost}` : "http://127.0.0.1:3000");
 const siteUrl = new URL(configuredSiteUrl).hostname === "localhost"
   ? "http://127.0.0.1:3000"
   : configuredSiteUrl;
