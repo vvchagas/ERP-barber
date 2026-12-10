@@ -4,6 +4,7 @@ import { db } from "../../../utils/prisma";
 import { requireOwnerAdmin } from "../../../utils/adminSession";
 import { consumeRateLimit } from "../../../utils/rateLimit";
 import { and, not, or } from "@prisma/orm-postgres/orm-client";
+import { readJsonBody } from "../../../utils/requestValidation";
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const bodySchema = z.object({
@@ -18,10 +19,7 @@ export default defineEventHandler(async (event) => {
     setResponseHeader(event, "Retry-After", limit.retryAfterSeconds);
     throw createError({ statusCode: 429, statusMessage: "Muitas tentativas. Aguarde." });
   }
-  const parsed = bodySchema.safeParse(await readBody(event));
-  if (!parsed.success) {
-    throw createError({ statusCode: 400, statusMessage: "Cargo de destino inválido." });
-  }
+  const parsed = { data: await readJsonBody(event, bodySchema) };
 
   const chars = Array.from({ length: 8 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]);
   const code = `NC-${chars.slice(0, 4).join("")}-${chars.slice(4).join("")}`;

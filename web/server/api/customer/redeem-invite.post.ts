@@ -5,6 +5,7 @@ import { db } from "../../utils/prisma";
 import { consumeRateLimit } from "../../utils/rateLimit";
 import { createAdminNotification } from "../../utils/adminNotifications";
 import { and, not, or } from "@prisma/orm-postgres/orm-client";
+import { readJsonBody } from "../../utils/requestValidation";
 
 const CODE_PATTERN = /^NC-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const bodySchema = z.object({ code: z.string().trim().toUpperCase().regex(CODE_PATTERN) }).strict();
@@ -13,10 +14,7 @@ export default defineEventHandler(async (event) => {
   const identity = await getCustomerSessionIdentity(event);
   if (!identity) throw createError({ statusCode: 401, statusMessage: "Entre na sua conta para resgatar o convite." });
 
-  const parsed = bodySchema.safeParse(await readBody(event));
-  if (!parsed.success) {
-    throw createError({ statusCode: 400, statusMessage: "Use o formato NC-XXXX-XXXX." });
-  }
+  const parsed = { data: await readJsonBody(event, bodySchema) };
   const ip = getRequestIP(event, { xForwardedFor: true }) || "unknown";
   const rate = await consumeRateLimit(`redeem-invite:${identity.id}:${ip}`, 5, 15 * 60 * 1000);
   // Teto por IP: impede trocar de conta para contornar o limite por conta.

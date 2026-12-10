@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+﻿import { createHmac, timingSafeEqual } from "node:crypto";
 import type { H3Event } from "h3";
 import { deleteCookie, getCookie, getHeader, setCookie } from "h3";
 import { db } from "./prisma";
@@ -81,7 +81,8 @@ export async function setCustomerSessionCookie(
     : null;
   const barberId = barber?.active ? barber.id : null;
   if (customer.role === "BARBER" && !barberId) {
-    throw new Error("Barber account has no active barber profile");
+    // Sem perfil ativo: não emite sessão de barbeiro (evita estado quebrado).
+    throw createError({ statusCode: 403, statusMessage: "Perfil de barbeiro não vinculado." });
   }
 
   const iat = Math.floor(Date.now() / 1000);
@@ -98,7 +99,10 @@ function readClaims(event: H3Event): SessionClaims | null {
   const token = getCookie(event, CUSTOMER_COOKIE);
   if (!token) return null;
   const separator = token.lastIndexOf(".");
-  if (separator <= 0) return null;
+  if (separator <= 0) {
+    deleteCookie(event, CUSTOMER_COOKIE, { path: "/" });
+    return null;
+  }
 
   const payload = token.slice(0, separator);
   const signature = token.slice(separator + 1);
@@ -106,18 +110,23 @@ function readClaims(event: H3Event): SessionClaims | null {
   try {
     expected = sign(event, payload);
   } catch {
+    // segredo ausente/misconfigurado: trata como deslogado, sem 500
     return null;
   }
 
   const actualBytes = Buffer.from(signature);
   const expectedBytes = Buffer.from(expected);
   if (actualBytes.length !== expectedBytes.length || !timingSafeEqual(actualBytes, expectedBytes)) {
+    deleteCookie(event, CUSTOMER_COOKIE, { path: "/" });
     return null;
   }
 
   try {
     const data: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    if (!data || typeof data !== "object") return null;
+    if (!data || typeof data !== "object") {
+      deleteCookie(event, CUSTOMER_COOKIE, { path: "/" });
+      return null;
+    }
     const claims = data as Record<string, unknown>;
     if (
       typeof claims.id !== "string"
@@ -129,11 +138,14 @@ function readClaims(event: H3Event): SessionClaims | null {
       || typeof claims.exp !== "number"
       || !Number.isInteger(claims.iat)
       || !Number.isInteger(claims.exp)
-      || claims.iat > Math.floor(Date.now() / 1000)
+      || claims.iat > Math.floor(Date.now() / 1000) + 60
       || claims.exp <= Math.floor(Date.now() / 1000)
       || claims.exp <= claims.iat
       || claims.exp - claims.iat > SESSION_SECONDS
-    ) return null;
+    ) {
+      deleteCookie(event, CUSTOMER_COOKIE, { path: "/" });
+      return null;
+    }
     return {
       id: claims.id,
       role: claims.role as CustomerRole,
@@ -142,6 +154,7 @@ function readClaims(event: H3Event): SessionClaims | null {
       exp: claims.exp,
     };
   } catch {
+    deleteCookie(event, CUSTOMER_COOKIE, { path: "/" });
     return null;
   }
 }
@@ -151,7 +164,10 @@ export async function getCustomerSessionIdentity(event: H3Event): Promise<Custom
   if (!claims) return null;
 
   const customer = await db.orm.public.Customer.whereUnique({ id: claims.id }).select("id", "role", "phone", "anonymizedAt").first();
-  if (!customer || customer.anonymizedAt || !roles.includes(customer.role as CustomerRole)) return null;
+  if (!customer || customer.anonymizedAt || !roles.includes(customer.role as CustomerRole)) {
+    clearCustomerSession(event);
+    return null;
+  }
 
   const barber = customer.role === "BARBER"
     ? await db.orm.public.Barber.where({ customerId: customer.id }).select("id", "active").first()

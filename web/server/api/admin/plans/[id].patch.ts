@@ -4,6 +4,7 @@ import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
 import { isValidPromo, planPatchSchema } from "../../../utils/adminCatalogSchemas";
+import { readJsonBody } from "../../../utils/requestValidation";
 
 export default defineEventHandler(async (event) => {
   await requireManagerSession(event);

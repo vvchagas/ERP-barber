@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getHeader, getRequestIP } from "h3";
 import { db } from "../../../../utils/prisma";
 import { requireOwnerAdmin } from "../../../../utils/adminSession";
+import { readJsonBody } from "../../../../utils/requestValidation";
 
 const bodySchema = z.object({
   action: z.enum(["APPROVE", "REJECT"]),
@@ -13,8 +14,7 @@ export default defineEventHandler(async (event) => {
   const inviteId = getRouterParam(event, "id");
   if (!inviteId) throw createError({ statusCode: 400, statusMessage: "Convite inválido." });
 
-  const parsed = bodySchema.safeParse(await readBody(event));
-  if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Decisão de aprovação inválida." });
+  const parsed = { data: await readJsonBody(event, bodySchema) };
 
   const result = await db.transaction(async (tx) => {
     const invite = await tx.orm.public.RoleInvite.whereUnique({ id: inviteId }).select("id", "targetRole", "status", "requestedByCustomerId").first();

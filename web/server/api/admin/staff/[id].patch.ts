@@ -5,6 +5,7 @@ import { getOwnerEmail } from "../../../utils/serverConfig";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
 import { and, not, or } from "@prisma/orm-postgres/orm-client";
+import { readJsonBody } from "../../../utils/requestValidation";
 
 const idSchema = z.string().min(1).max(191);
 const bodySchema = z.object({ role: z.enum(["CUSTOMER", "BARBER", "MANAGER"]) }).strict();

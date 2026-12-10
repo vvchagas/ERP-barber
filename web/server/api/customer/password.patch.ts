@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db } from "../../utils/prisma";
 import { getCustomerSessionIdentity, setCustomerSessionCookie } from "../../utils/customerSession";
 import { hashPassword, verifyPassword } from "../../utils/password";
+import { readJsonBody } from "../../utils/requestValidation";
 
 const bodySchema = z.object({
   currentPassword: z.string().max(128).optional(),
@@ -12,8 +13,7 @@ export default defineEventHandler(async (event) => {
   const identity = await getCustomerSessionIdentity(event);
   if (!identity) throw createError({ statusCode: 401, statusMessage: "Sessão do cliente não encontrada" });
 
-  const parsed = bodySchema.safeParse(await readBody(event));
-  if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados de senha inválidos" });
+  const parsed = { data: await readJsonBody(event, bodySchema) };
 
   const customer = await db.orm.public.Customer.whereUnique({ id: identity.id }).select("id", "role", "googleId", "passwordHash", "passwordSalt", "anonymizedAt").first();
   if (!customer || customer.anonymizedAt) {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db } from "../../utils/prisma";
 import { consumeRateLimit } from "../../utils/rateLimit";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
+import { readJsonBody } from "../../utils/requestValidation";
 
 const bodySchema = z.object({
   endpoint: z.url().max(2048).refine((value) => value.startsWith("https://")),
@@ -19,8 +20,7 @@ export default defineEventHandler(async (event) => {
     setResponseHeader(event, "Retry-After", limit.retryAfterSeconds);
     throw createError({ statusCode: 429, statusMessage: "Muitas tentativas. Aguarde." });
   }
-  const parsed = bodySchema.safeParse(await readBody(event));
-  if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Assinatura de notificação inválida." });
+  const parsed = { data: await readJsonBody(event, bodySchema) };
 
   const { endpoint, keys } = parsed.data;
   await db.orm.public.PushSubscription.where({ endpoint }).upsert({

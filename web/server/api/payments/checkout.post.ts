@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readJsonBody } from "../../utils/requestValidation";
 import { db } from "../../utils/prisma";
 import { getStaffSession } from "../../utils/adminSession";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
@@ -31,10 +32,7 @@ export default defineEventHandler(async (event) => {
   if (!canOperateCash && !customerIdentity) {
     throw createError({ statusCode: 404, statusMessage: "Página não encontrada" });
   }
-  const parsed = bodySchema.safeParse(await readBody(event));
-  if (!parsed.success) {
-    throw createError({ statusCode: 400, statusMessage: "Dados de pagamento inválidos" });
-  }
+  const parsed = { data: await readJsonBody(event, bodySchema) };
   const data = parsed.data;
   if (isBarber && (
     !data.appointmentId
@@ -179,12 +177,16 @@ export default defineEventHandler(async (event) => {
           active: true,
         });
       await tx.orm.public.Customer.whereUnique({ id: subscriptionPlan.customerId }).update({ subscriptionId: subscriptionPlan.id });
+      try {
       await createAdminNotification({
         type: "VIP_SUBSCRIBED",
         title: "Nova assinatura VIP",
         message: `Um cliente assinou o plano ${subscriptionPlan.id}.`,
         metadata: { customerId: subscriptionPlan.customerId, planId: subscriptionPlan.id },
       }, tx);
+    } catch (notifyErr) {
+      console.error("[CHECKOUT_NOTIFY_FAIL]", notifyErr instanceof Error ? notifyErr.message : String(notifyErr));
+    }
     }
 
     if (data.appointmentId && payment.status === "CONFIRMADO") {
@@ -212,16 +214,21 @@ export default defineEventHandler(async (event) => {
             });
         }
         if (appointment.status !== "CONCLUIDO") {
-          await createAdminNotification({
+          try {
+      await createAdminNotification({
             type: "APPOINTMENT_COMPLETED",
             title: "Atendimento concluído",
             message: `O atendimento de ${appointment.customer.name} foi concluído após pagamento.`,
             metadata: { appointmentId: appointment.id, customerId: appointment.customerId },
           }, tx);
+    } catch (notifyErr) {
+      console.error("[CHECKOUT_NOTIFY_FAIL]", notifyErr instanceof Error ? notifyErr.message : String(notifyErr));
+    }
         }
       }
     }
     if (payment.status === "CONFIRMADO") {
+      try {
       await createAdminNotification({
         type: "PAYMENT_CONFIRMED",
         title: "Pagamento confirmado",
@@ -232,6 +239,9 @@ export default defineEventHandler(async (event) => {
           planId: purchasePlanId,
         },
       }, tx);
+    } catch (notifyErr) {
+      console.error("[CHECKOUT_NOTIFY_FAIL]", notifyErr instanceof Error ? notifyErr.message : String(notifyErr));
+    }
     }
 
     return {

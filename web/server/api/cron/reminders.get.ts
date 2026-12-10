@@ -73,7 +73,7 @@ export default defineEventHandler(async (event) => {
   const pushEnabled = Boolean(vapidPublic && vapidPrivate);
   if (!resendKey) console.warn("[REMINDER_WARN] RESEND_API_KEY ausente: canal de e-mail desativado.");
   if (!pushEnabled) console.warn("[REMINDER_WARN] VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY ausentes: Web Push desativado.");
-  const siteUrl = String(useRuntimeConfig(event).public.siteUrl).replace(/\/$/, "");
+  const siteUrl = String(useRuntimeConfig(event).public.siteUrl || "").replace(/\/$/, "");
   if (pushEnabled) {
     const ownerEmail = getOwnerEmail(event);
     setVapidDetails(env("VAPID_SUBJECT") || (ownerEmail ? `mailto:${ownerEmail}` : siteUrl), vapidPublic, vapidPrivate);

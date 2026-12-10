@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
+import { readJsonBody } from "../../../utils/requestValidation";
 
 const bodySchema = z.object({
   all: z.boolean().optional(),
@@ -12,10 +13,7 @@ const bodySchema = z.object({
 
 export default defineEventHandler(async (event) => {
   await requireManagerSession(event);
-  const parsed = bodySchema.safeParse(await readBody(event));
-  if (!parsed.success) {
-    throw createError({ statusCode: 400, statusMessage: "Dados inválidos" });
-  }
+  const parsed = { data: await readJsonBody(event, bodySchema) };
   const result = await db.orm.public.AdminNotification.where(parsed.data.all ? { read: false } : { id: parsed.data.id, read: false }).updateAndCount({ read: true });
   await writeAccessLog(event, true, "admin_notifications_read", "admin-session");
   return { updated: result };

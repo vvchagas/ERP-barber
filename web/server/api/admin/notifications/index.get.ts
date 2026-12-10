@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db } from "../../../utils/prisma";
 import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
+import { parseQuery } from "../../../utils/requestValidation";
 
 const querySchema = z.object({
   type: z.enum([
@@ -21,10 +22,7 @@ const querySchema = z.object({
 export default defineEventHandler(async (event) => {
   await requireManagerSession(event);
   await writeAccessLog(event, true, "admin_notifications_list", "admin-session");
-  const parsed = querySchema.safeParse(getQuery(event));
-  if (!parsed.success) {
-    throw createError({ statusCode: 400, statusMessage: "Filtro de notificações inválido" });
-  }
+  const parsed = { data: parseQuery(event, querySchema) };
   const [notifications, unreadCount] = await Promise.all([
     db.orm.public.AdminNotification
       .where(parsed.data.type ? { type: parsed.data.type } : {})

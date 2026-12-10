@@ -5,7 +5,7 @@ import { getPrivateConfigValue } from "./serverConfig";
 export type QuickAction = "confirm" | "cancel";
 
 function sign(event: H3Event, id: string, action: QuickAction): string {
-  const secret = getPrivateConfigValue(event, "adminSessionSecret");
+  const secret = getPrivateConfigValue(event, "adminSessionSecret") || getPrivateConfigValue(event, "sessionSecret");
   if (secret.length < 32) throw new Error("ADMIN_SESSION_SECRET must contain at least 32 characters");
   // Prefixo separa este HMAC dos demais usos do mesmo segredo.
   return createHmac("sha256", secret).update(`quick-action:${id}:${action}`).digest("base64url");

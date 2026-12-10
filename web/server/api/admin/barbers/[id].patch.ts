@@ -4,6 +4,7 @@ import { requireOwnerAdminSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
 import { barberPatchSchema } from "../../../utils/adminCatalogSchemas";
+import { readJsonBody } from "../../../utils/requestValidation";
 
 export default defineEventHandler(async (event) => {
   await requireOwnerAdminSession(event);

@@ -5,6 +5,7 @@ import type { CustomerRole } from "../../../utils/customerSession";
 import { getOwnerEmail } from "../../../utils/serverConfig";
 import { getGoogleOAuthConfig } from "../../../utils/googleOAuth";
 import { and, not, or } from "@prisma/orm-postgres/orm-client";
+import { parseQuery } from "../../../utils/requestValidation";
 
 const STATE_COOKIE = "google_oauth_state";
 const VERIFIER_COOKIE = "google_oauth_verifier";
@@ -71,15 +72,18 @@ function describeError(err: unknown): unknown {
 export default defineEventHandler(async (event) => {
   let step: Step = "QUERY";
   try {
-    clearOAuthCookies(event);
     const parsedQuery = querySchema.safeParse(getQuery(event));
     if (!parsedQuery.success) throw new Error("Parametros do callback invalidos");
     const { state, code, error: googleError } = parsedQuery.data;
 
     step = "STATE";
-    if (!stateMatches(state, getCookie(event, STATE_COOKIE))) throw new Error("State do OAuth nao confere");
-    const signupConsent = stateMatches(state, getCookie(event, CONSENT_COOKIE));
-    const inviteRedirect = getInviteRedirect(getCookie(event, REDIRECT_COOKIE));
+    const expectedState = getCookie(event, STATE_COOKIE);
+    const consentCookie = getCookie(event, CONSENT_COOKIE);
+    const redirectCookie = getCookie(event, REDIRECT_COOKIE);
+    clearOAuthCookies(event);
+    if (!stateMatches(state, expectedState)) throw new Error("State do OAuth nao confere");
+    const signupConsent = stateMatches(state, consentCookie);
+    const inviteRedirect = getInviteRedirect(redirectCookie);
     if (googleError) return sendRedirect(event, "/login?oauthError=DENIED", 302);
     if (!code) {
       step = "QUERY";
