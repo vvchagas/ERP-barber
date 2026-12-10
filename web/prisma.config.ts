@@ -13,7 +13,7 @@ export default definePrismaConfig({
     }),
     output: "prisma/generated",
     db: {
-      connection: process.env.DATABASE_URL,
+      connection: process.env.DIRECT_URL || process.env.DATABASE_URL,
     },
   }),
 });
