@@ -1,3 +1,4 @@
+import { and } from "@prisma/orm-postgres/orm-client";
 import { db } from "../../utils/prisma";
 import { requireManagerSession } from "../../utils/adminSession";
 import { writeAccessLog } from "../../utils/accessLog";
@@ -5,10 +6,13 @@ import { writeAccessLog } from "../../utils/accessLog";
 export default defineEventHandler(async (event) => {
   await requireManagerSession(event);
   await writeAccessLog(event, true, "dashboard_access", undefined);
+  // Período móvel (padrão 30 dias, até 365): o painel não carrega a história inteira a cada abertura.
+  const days = Math.min(Math.max(Math.trunc(Number(getQuery(event).days)) || 30, 1), 365);
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   const [appointments, payments, commissions] = await Promise.all([
-    db.orm.public.Appointment.include("barber").include("services", (rel) => rel.include("service")).all(),
-    db.orm.public.PaymentTransaction.where({ status: "CONFIRMADO" }).orderBy((row) => row.paidAt.asc()).all(),
-    db.orm.public.CommissionRecord.include("barber").orderBy((row) => row.createdAt.desc()).all(),
+    db.orm.public.Appointment.where((row) => row.scheduledAt.gte(since)).select("status").all(),
+    db.orm.public.PaymentTransaction.where((row) => and(row.status.eq("CONFIRMADO"), row.paidAt.gte(since))).orderBy((row) => row.paidAt.asc()).all(),
+    db.orm.public.CommissionRecord.where((row) => row.createdAt.gte(since)).include("barber").orderBy((row) => row.createdAt.desc()).all(),
   ]);
 
   const gross = payments.reduce((sum, payment) => sum + Number(payment.grossAmount), 0);
@@ -44,6 +48,7 @@ export default defineEventHandler(async (event) => {
   return {
     gross,
     net,
+    periodDays: days,
     ticketAverage: payments.length ? gross / payments.length : 0,
     absentRate,
     daily: Array.from(daily, ([date, amount]) => ({ date, amount })),

@@ -2,7 +2,6 @@ import { z } from "zod";
 import { db } from "../../utils/prisma";
 import { getCustomerSessionIdentity, setCustomerSessionCookie } from "../../utils/customerSession";
 import { getOwnerEmail } from "../../utils/serverConfig";
-import { readJsonBody } from "../../utils/requestValidation";
 
 const bodySchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
@@ -19,7 +18,8 @@ const bodySchema = z.object({
 export default defineEventHandler(async (event) => {
   const identity = await getCustomerSessionIdentity(event);
   if (!identity) throw createError({ statusCode: 401, statusMessage: "Sessão do cliente não encontrada" });
-  const parsed = { data: await readJsonBody(event, bodySchema) };
+  const parsed = bodySchema.safeParse(await readBody(event));
+  if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do perfil inválidos" });
   const data = parsed.data;
   if (data.avatarUrl) {
     const match = /^data:image\/webp;base64,([A-Za-z0-9+/]+={0,2})$/.exec(data.avatarUrl);

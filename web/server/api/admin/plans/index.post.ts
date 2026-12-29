@@ -3,11 +3,11 @@ import { requireManagerSession } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
 import { isValidPromo, planCreateSchema } from "../../../utils/adminCatalogSchemas";
-import { readJsonBody } from "../../../utils/requestValidation";
 
 export default defineEventHandler(async (event) => {
   await requireManagerSession(event);
-  const parsed = { data: await readJsonBody(event, planCreateSchema) };
+  const parsed = planCreateSchema.safeParse(await readBody(event));
+  if (!parsed.success) throw createError({ statusCode: 400, statusMessage: "Dados do plano inválidos" });
   const data = parsed.data;
   if (!isValidPromo(data.price, data.promoPrice)) {
     throw createError({ statusCode: 400, statusMessage: "O preço promocional deve ser menor que o original" });

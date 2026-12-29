@@ -18,6 +18,7 @@ type NotificationType =
   | "SECURITY_ALERT";
 
 interface Dashboard {
+  periodDays: number;
   gross: number;
   net: number;
   ticketAverage: number;
@@ -644,8 +645,8 @@ async function refreshPanel(): Promise<void> {
       </section>
 
       <section v-if="staffRole !== 'BARBER'" class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Resumo financeiro">
-        <article class="border-2 border-(--border-color) bg-(--accent-primary) p-4 shadow-hard-sm"><p class="font-black">FATURAMENTO BRUTO</p><p class="mt-1 text-2xl font-black">{{ formatPrice(dashboard?.gross ?? 0) }}</p></article>
-        <article class="border-2 border-(--border-color) bg-(--bg-surface) p-4 shadow-hard-sm"><p class="font-black">FATURAMENTO LÍQUIDO</p><p class="mt-1 text-2xl font-black">{{ formatPrice(dashboard?.net ?? 0) }}</p></article>
+        <article class="border-2 border-(--border-color) bg-(--accent-primary) p-4 shadow-hard-sm"><p class="font-black">FATURAMENTO BRUTO ({{ dashboard?.periodDays ?? 30 }} DIAS)</p><p class="mt-1 text-2xl font-black">{{ formatPrice(dashboard?.gross ?? 0) }}</p></article>
+        <article class="border-2 border-(--border-color) bg-(--bg-surface) p-4 shadow-hard-sm"><p class="font-black">FATURAMENTO LÍQUIDO ({{ dashboard?.periodDays ?? 30 }} DIAS)</p><p class="mt-1 text-2xl font-black">{{ formatPrice(dashboard?.net ?? 0) }}</p></article>
         <article class="border-2 border-(--border-color) bg-(--bg-surface) p-4 shadow-hard-sm"><p class="font-black">TICKET MÉDIO</p><p class="mt-1 text-2xl font-black">{{ formatPrice(dashboard?.ticketAverage ?? 0) }}</p></article>
         <article class="border-2 border-(--border-color) bg-(--bg-inverse) p-4 text-(--text-inverse) shadow-hard-sm"><p class="font-black">TAXA DE FALTAS</p><p class="mt-1 text-2xl font-black">{{ (dashboard?.absentRate ?? 0).toFixed(1) }}%</p></article>
       </section>
@@ -694,6 +695,7 @@ async function refreshPanel(): Promise<void> {
           <p v-if="cashMethod === 'DINHEIRO'" class="mt-3 flex justify-between border-t-2 border-(--text-inverse) pt-3"><span>Troco</span><strong>{{ formatPrice(cashChange) }}</strong></p>
           <p class="mt-5 border-2 border-(--text-inverse) p-3 font-bold">Valores de comandas são recalculados no servidor. A simulação de teste não cria transação nem altera o caixa.</p>
         </aside>
+        <AdminPendingPayments class="lg:col-span-2" @changed="refreshPanel" />
       </section>
 
       <section v-else-if="activeTab === 'agenda'" class="mt-6 border-2 border-(--border-color) bg-(--bg-surface) p-5 shadow-hard">

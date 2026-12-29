@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { parseQuery } from "../../utils/requestValidation";
 import { db } from "../../utils/prisma";
 import { saoPauloDateParts, saoPauloDateTimeToUtc } from "../../utils/timeZone";
 import { and, not, or } from "@prisma/orm-postgres/orm-client";
@@ -27,7 +26,10 @@ const querySchema = z.object({
 });
 
 export default defineEventHandler(async (event) => {
-  const parsed = { data: parseQuery(event, querySchema) };
+  const parsed = querySchema.safeParse(getQuery(event));
+  if (!parsed.success) {
+    throw createError({ statusCode: 400, statusMessage: "Parâmetros de disponibilidade inválidos" });
+  }
 
   const barber = await db.orm.public.Barber.where({ id: parsed.data.barberId, active: true }).select("id").first();
   if (!barber) return [];

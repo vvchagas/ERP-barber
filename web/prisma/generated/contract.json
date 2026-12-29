@@ -1589,6 +1589,13 @@
                   }
                 }
               },
+              "customerId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "feeAmount": {
                 "nullable": false,
                 "type": {
@@ -1756,6 +1763,9 @@
                 },
                 "createdAt": {
                   "column": "createdAt"
+                },
+                "customerId": {
+                  "column": "customerId"
                 },
                 "feeAmount": {
                   "column": "feeAmount"
@@ -3859,6 +3869,11 @@
                     "precision": 3
                   }
                 },
+                "customerId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "feeAmount": {
                   "codecId": "pg/numeric@1",
                   "dataType": "pg/numeric",
@@ -4032,6 +4047,13 @@
                     "createdAt"
                   ],
                   "name": "PaymentTransaction_createdAt_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "customerId"
+                  ],
+                  "name": "PaymentTransaction_customerId_idx",
                   "unique": false
                 },
                 {
@@ -4705,7 +4727,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "70a88cf763d2c548c2445b2faa23502011a487c7e1308b57dc5530c01e8e3fe4"
+    "storageHash": "6790fbd7e309a910c2c0b9c61a48a5004aa07a5295f177f1a6a8f912f46132a7"
   },
   "execution": {
     "executionHash": "02228688f39c3e05f1282cda627ea1cc638cb18a0ccce576f92fe0eaaf843195",

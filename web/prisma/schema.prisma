@@ -1,7 +1,6 @@
 generator client {
-  provider      = "prisma-client"
-  output        = "../generated/prisma"
-  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+  provider = "prisma-client"
+  output   = "../generated/prisma"
 }
 
 datasource db {
@@ -281,6 +280,7 @@ model PaymentTransaction {
   id                   String        @id @default(cuid())
   appointmentId        String?
   planId               String?
+  customerId           String?
   appointment          Appointment?  @relation(fields: [appointmentId], references: [id])
   method               PaymentMethod
   status               PaymentStatus @default(PENDENTE)
@@ -301,6 +301,7 @@ model PaymentTransaction {
   updatedAt            DateTime      @updatedAt
 
   @@index([appointmentId])
+  @@index([customerId])
   @@index([method])
   @@index([status])
   @@index([createdAt])

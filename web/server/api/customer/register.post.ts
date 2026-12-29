@@ -6,7 +6,6 @@ import { setCustomerSessionCookie } from "../../utils/customerSession";
 import { createAdminNotification } from "../../utils/adminNotifications";
 import { secretMatches } from "../../utils/magicKey";
 import { getOwnerEmail, getPrivateConfigValue } from "../../utils/serverConfig";
-import { readJsonBody } from "../../utils/requestValidation";
 
 const bodySchema = z.object({
   name: z.string().trim().min(2).max(100),
@@ -23,19 +22,20 @@ export default defineEventHandler(async (event) => {
   const rate = await consumeRateLimit(`customer-register:${ip}`);
   if (!rate.allowed) {
     setResponseHeader(event, "Retry-After", rate.retryAfterSeconds);
-    throw createError({ statusCode: 429, statusMessage: "Muitas tentativas. Aguarde." });
+    throw createError({ statusCode: 429, statusMessage: "Muitas tentativas" });
   }
-  const result = await readJsonBody(event, bodySchema);
-  const normalizedEmail = result.email.trim().toLowerCase();
+  const result = bodySchema.safeParse(await readBody(event));
+  if (!result.success) throw createError({ statusCode: 400, statusMessage: "Dados de cadastro inválidos" });
+  const normalizedEmail = result.data.email.trim().toLowerCase();
   const ownerEmail = getOwnerEmail(event);
   const isOwner = ownerEmail.length > 0 && normalizedEmail === ownerEmail;
   if (isOwner && (
-    !secretMatches(result.adminUsername ?? "", getPrivateConfigValue(event, "adminUser"))
-    || !secretMatches(result.adminPassword ?? "", getPrivateConfigValue(event, "adminPassword"))
+    !secretMatches(result.data.adminUsername ?? "", getPrivateConfigValue(event, "adminUser"))
+    || !secretMatches(result.data.adminPassword ?? "", getPrivateConfigValue(event, "adminPassword"))
   )) {
-    throw createError({ statusCode: 403, statusMessage: "Credenciais mestras inválidas." });
+    throw createError({ statusCode: 403, statusMessage: "Credenciais mestras invÃ¡lidas" });
   }
-  const existingEmail = await db.orm.public.Customer.where((row) => row.email.ilike(normalizedEmail)).select("id", "passwordHash").first();
+  const existingEmail = await db.orm.public.Customer.where((row) => row.email.ilike(normalizedEmail)).select("passwordHash").first();
   if (existingEmail && !existingEmail.passwordHash) {
     throw createError({
       statusCode: 409,
@@ -43,41 +43,37 @@ export default defineEventHandler(async (event) => {
     });
   }
   if (existingEmail) throw createError({ statusCode: 409, statusMessage: "E-mail já cadastrado. Faça login." });
-  const existingPhone = await db.orm.public.Customer.where({ phone: result.phone }).select("id").first();
-  if (existingPhone) throw createError({ statusCode: 409, statusMessage: "Já existe uma conta com este telefone." });
-  const credentials = hashPassword(result.password);
-  let createdCustomer = null;
+  const existingPhone = await db.orm.public.Customer.where({ phone: result.data.phone }).select("id").first();
+  if (existingPhone) throw createError({ statusCode: 409, statusMessage: "Já existe uma conta com este telefone" });
+  const credentials = hashPassword(result.data.password);
+  let createdCustomer: { id: string; phone: string | null } | null = null;
   try {
     createdCustomer = await db.transaction(async (tx) => {
       const created = await tx.orm.public.Customer.create({
-          name: result.name,
+          name: result.data.name,
           email: normalizedEmail,
-          phone: result.phone,
+          phone: result.data.phone,
           role: isOwner ? "ADMIN" : "CUSTOMER",
           passwordHash: credentials.hash,
           passwordSalt: credentials.salt,
           lgpdConsent: true,
           lgpdConsentAt: new Date(),
         });
-      try {
-        await createAdminNotification({
-          type: "CUSTOMER_NEW",
-          title: "Novo cadastro de cliente",
-          message: `${created.name} criou uma conta.`,
-          metadata: { customerId: created.id },
-        }, tx);
-      } catch (notifyErr) {
-        console.error("[REGISTER_NOTIFY_FAIL]", notifyErr instanceof Error ? notifyErr.message : String(notifyErr));
-      }
+      await createAdminNotification({
+        type: "CUSTOMER_NEW",
+        title: "Novo cadastro de cliente",
+        message: `${created.name} criou uma conta.`,
+        metadata: { customerId: created.id },
+      }, tx);
       return { id: created.id, phone: created.phone };
     });
-  } catch (error) {
+  } catch (error: unknown) {
     if (typeof error === "object" && error && "sqlState" in error && error.sqlState === "23505") {
-      throw createError({ statusCode: 409, statusMessage: "E-mail ou telefone já cadastrado." });
+      throw createError({ statusCode: 409, statusMessage: "E-mail já cadastrado. Faça login." });
     }
     throw error;
   }
-  if (!createdCustomer) throw createError({ statusCode: 500, statusMessage: "Não foi possível criar a conta." });
+  if (!createdCustomer) throw createError({ statusCode: 500, statusMessage: "Não foi possível criar a conta" });
   await setCustomerSessionCookie(event, { id: createdCustomer.id, role: isOwner ? "ADMIN" : "CUSTOMER" });
   return { created: true };
 });

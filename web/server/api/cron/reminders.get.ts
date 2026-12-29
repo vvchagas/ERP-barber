@@ -67,13 +67,20 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, statusMessage: "Não autorizado." });
   }
 
+  // Limpeza de rotina: log de acesso com mais de 90 dias e janelas de rate-limit vencidas.
+  // Falha aqui nunca pode impedir o envio dos lembretes.
+  await Promise.all([
+    db.orm.public.AccessLog.where((row) => row.createdAt.lt(new Date(Date.now() - 90 * 24 * 60 * 60 * 1000))).deleteAndCount(),
+    db.orm.public.RateLimitBucket.where((row) => row.resetAt.lt(new Date())).deleteAndCount(),
+  ]).catch((error: unknown) => console.warn("[CRON_CLEANUP_WARN]", error instanceof Error ? error.message : "falha"));
+
   const resendKey = env("RESEND_API_KEY");
   const vapidPublic = env("VAPID_PUBLIC_KEY");
   const vapidPrivate = env("VAPID_PRIVATE_KEY");
   const pushEnabled = Boolean(vapidPublic && vapidPrivate);
   if (!resendKey) console.warn("[REMINDER_WARN] RESEND_API_KEY ausente: canal de e-mail desativado.");
   if (!pushEnabled) console.warn("[REMINDER_WARN] VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY ausentes: Web Push desativado.");
-  const siteUrl = String(useRuntimeConfig(event).public.siteUrl || "").replace(/\/$/, "");
+  const siteUrl = String(useRuntimeConfig(event).public.siteUrl).replace(/\/$/, "");
   if (pushEnabled) {
     const ownerEmail = getOwnerEmail(event);
     setVapidDetails(env("VAPID_SUBJECT") || (ownerEmail ? `mailto:${ownerEmail}` : siteUrl), vapidPublic, vapidPrivate);
@@ -114,7 +121,7 @@ export default defineEventHandler(async (event) => {
     try {
       if (resendKey) {
         const link = (action: "confirm" | "cancel") =>
-          `${siteUrl}/api/appointments/quick-action?id=${appointment.id}&action=${action}&sig=${signQuickAction(event, appointment.id, action)}`;
+          `${siteUrl}/api/appointments/quick-action?id=${appointment.id}&action=${action}&sig=${signQuickAction(event, appointment.id, action, appointment.scheduledAt)}`;
         emailed = await sendEmail(
           resendKey,
           appointment.customer.email,

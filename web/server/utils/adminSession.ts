@@ -58,19 +58,18 @@ function readSignedPayload(event: H3Event, cookieName: string): Record<string, u
   const token = getCookie(event, cookieName);
   if (!token) return null;
   const separator = token.lastIndexOf(".");
-  if (separator <= 0) { deleteCookie(event, cookieName, { path: "/" }); return null; }
+  if (separator <= 0) return null;
   const payload = token.slice(0, separator);
   const signature = token.slice(separator + 1);
-  if (!isValidSignature(event, payload, signature)) { deleteCookie(event, cookieName, { path: "/" }); return null; }
+  if (!isValidSignature(event, payload, signature)) return null;
 
   try {
     const data: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     if (!data || typeof data !== "object") return null;
     const claims = data as Record<string, unknown>;
-    if (typeof claims.expiresAt !== "number" || !Number.isFinite(claims.expiresAt) || claims.expiresAt <= Math.floor(Date.now() / 1000)) { deleteCookie(event, cookieName, { path: "/" }); return null; }
+    if (typeof claims.expiresAt !== "number" || claims.expiresAt <= Math.floor(Date.now() / 1000)) return null;
     return claims;
   } catch {
-    deleteCookie(event, cookieName, { path: "/" });
     return null;
   }
 }
@@ -82,25 +81,17 @@ interface AdminSessionClaims {
 }
 
 function getAdminSessionClaims(event: H3Event): AdminSessionClaims | null {
-  try {
-    const claims = readSignedPayload(event, ADMIN_COOKIE);
-    if (!claims) return null;
-    if (
-      typeof claims.customerId === "string"
-      && typeof claims.username === "string"
-      && typeof claims.credentialHash === "string"
-    ) {
-      return {
-        customerId: claims.customerId,
-        username: claims.username,
-        credentialHash: claims.credentialHash,
-      };
+  const claims = readSignedPayload(event, ADMIN_COOKIE);
+  return claims
+    && typeof claims.customerId === "string"
+    && typeof claims.username === "string"
+    && typeof claims.credentialHash === "string"
+    ? {
+      customerId: claims.customerId,
+      username: claims.username,
+      credentialHash: claims.credentialHash,
     }
-    return null;
-  } catch {
-    deleteCookie(event, ADMIN_COOKIE, { path: "/" });
-    return null;
-  }
+    : null;
 }
 
 function credentialFingerprint(username: string, password: string): string {

@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'70a88cf763d2c548c2445b2faa23502011a487c7e1308b57dc5530c01e8e3fe4'>;
+  StorageHashBase<'6790fbd7e309a910c2c0b9c61a48a5004aa07a5295f177f1a6a8f912f46132a7'>;
 export type ExecutionHash =
   ExecutionHashBase<'02228688f39c3e05f1282cda627ea1cc638cb18a0ccce576f92fe0eaaf843195'>;
 export type ProfileHash =
@@ -588,6 +588,7 @@ export namespace Models {
     cardAuthorization: FieldOutputTypes['public']['PaymentTransaction']['cardAuthorization'];
     changeGiven: FieldOutputTypes['public']['PaymentTransaction']['changeGiven'];
     createdAt: FieldOutputTypes['public']['PaymentTransaction']['createdAt'];
+    customerId: FieldOutputTypes['public']['PaymentTransaction']['customerId'];
     feeAmount: FieldOutputTypes['public']['PaymentTransaction']['feeAmount'];
     gatewayProvider: FieldOutputTypes['public']['PaymentTransaction']['gatewayProvider'];
     gatewayTransactionId: FieldOutputTypes['public']['PaymentTransaction']['gatewayTransactionId'];
@@ -1763,6 +1764,12 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly customerId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly feeAmount: {
                   readonly dataType: 'pg/numeric';
                   readonly codecId: 'pg/numeric@1';
@@ -1889,6 +1896,11 @@ type ContractBase = Omit<
                 {
                   readonly name: 'PaymentTransaction_createdAt_idx';
                   readonly columns: readonly ['createdAt'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'PaymentTransaction_customerId_idx';
+                  readonly columns: readonly ['customerId'];
                   readonly unique: false;
                 },
                 {
@@ -3501,6 +3513,10 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly customerId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly feeAmount: {
                 readonly nullable: false;
                 readonly type: {
@@ -3617,6 +3633,7 @@ type ContractBase = Omit<
                 readonly cardAuthorization: { readonly column: 'cardAuthorization' };
                 readonly changeGiven: { readonly column: 'changeGiven' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly customerId: { readonly column: 'customerId' };
                 readonly feeAmount: { readonly column: 'feeAmount' };
                 readonly gatewayProvider: { readonly column: 'gatewayProvider' };
                 readonly gatewayTransactionId: { readonly column: 'gatewayTransactionId' };

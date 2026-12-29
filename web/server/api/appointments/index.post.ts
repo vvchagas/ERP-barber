@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { readJsonBody } from "../../utils/requestValidation";
 import { db } from "../../utils/prisma";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
 import { createAdminNotification } from "../../utils/adminNotifications";
@@ -21,7 +20,10 @@ export default defineEventHandler(async (event) => {
   if (!customerIdentity) {
     throw createError({ statusCode: 401, statusMessage: "Entre na sua conta para agendar" });
   }
-  const result = { data: await readJsonBody(event, bodySchema) };
+  const result = bodySchema.safeParse(await readBody(event));
+  if (!result.success) {
+    throw createError({ statusCode: 400, statusMessage: "Dados do agendamento inválidos" });
+  }
 
   const data = result.data;
   return db.transaction(async (tx) => {
@@ -37,7 +39,6 @@ export default defineEventHandler(async (event) => {
 
     const duration = services.reduce((total, service) => total + service.durationMin, 0);
     const start = new Date(data.scheduledAt);
-    if (Number.isNaN(start.getTime())) throw createError({ statusCode: 400, statusMessage: "Data/hora inválida." });
     if (Number.isNaN(start.getTime()) || start.getTime() <= Date.now() + 15 * 60_000) {
       throw createError({ statusCode: 400, statusMessage: "O horário deve estar ao menos 15 minutos no futuro." });
     }
@@ -82,7 +83,7 @@ export default defineEventHandler(async (event) => {
 
     const conflict = await tx.orm.public.Appointment.where((row) => and(row.barberId.eq(data.barberId), row.status.in(["AGENDADO", "EM_ATENDIMENTO"]), row.scheduledAt.lt(end), row.endsAt.gt(start))).select("id").first();
     if (conflict) {
-      throw createError({ statusCode: 409, statusMessage: "Este horário acabou de ser ocupado." });
+      throw createError({ statusCode: 409, statusMessage: "Este horário acabou de ser ocupado" });
     }
 
     const customer = await tx.orm.public.Customer.whereUnique({ id: customerIdentity.id }).select("id", "name", "anonymizedAt").first();

@@ -3,7 +3,6 @@ import { db } from "../../../utils/prisma";
 import { requireBarberOrAbove } from "../../../utils/adminSession";
 import { writeAccessLog } from "../../../utils/accessLog";
 import { createAdminNotification } from "../../../utils/adminNotifications";
-import { readJsonBody } from "../../../utils/requestValidation";
 
 const paramsSchema = z.object({ id: z.string().min(1).max(191) });
 const bodySchema = z.object({

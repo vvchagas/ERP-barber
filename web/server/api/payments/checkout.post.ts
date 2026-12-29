@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { readJsonBody } from "../../utils/requestValidation";
 import { db } from "../../utils/prisma";
 import { getStaffSession } from "../../utils/adminSession";
 import { getCustomerSessionIdentity } from "../../utils/customerSession";
 import { writeAccessLog } from "../../utils/accessLog";
 import { createAdminNotification } from "../../utils/adminNotifications";
-import { and, not, or } from "@prisma/orm-postgres/orm-client";
+import { and } from "@prisma/orm-postgres/orm-client";
+import { chargeBreakdown, PENDING_TTL_MS } from "../../utils/paymentMath";
+import { settlePayment } from "../../utils/paymentSettlement";
 
 const bodySchema = z.object({
   appointmentId: z.string().min(1).max(191).optional(),
@@ -16,8 +17,8 @@ const bodySchema = z.object({
   grossAmount: z.number().positive().max(100000).optional(),
   installments: z.number().int().min(1).max(12).default(1),
   amountReceived: z.number().nonnegative().optional(),
-  pixKey: z.string().optional(),
-  cardAuthorization: z.string().optional(),
+  pixKey: z.string().max(191).optional(),
+  cardAuthorization: z.string().max(191).optional(),
   gatewayProvider: z.string().max(50).optional(),
   gatewayTransactionId: z.string().max(191).optional(),
 }).strict().refine((data) => data.appointmentId || data.serviceIds || data.planId || data.grossAmount, {
@@ -32,7 +33,10 @@ export default defineEventHandler(async (event) => {
   if (!canOperateCash && !customerIdentity) {
     throw createError({ statusCode: 404, statusMessage: "Página não encontrada" });
   }
-  const parsed = { data: await readJsonBody(event, bodySchema) };
+  const parsed = bodySchema.safeParse(await readBody(event));
+  if (!parsed.success) {
+    throw createError({ statusCode: 400, statusMessage: "Dados de pagamento inválidos" });
+  }
   const data = parsed.data;
   if (isBarber && (
     !data.appointmentId
@@ -46,15 +50,28 @@ export default defineEventHandler(async (event) => {
   if (!canOperateCash && (data.method === "DINHEIRO" || data.timing !== "LIQUIDADO_AGORA")) {
     throw createError({ statusCode: 403, statusMessage: "Pagamento presencial deve ser registrado pela equipe" });
   }
-  const feeRate = data.method === "CREDITO"
-    ? data.installments > 1 ? 0.0399 : 0.0299
-    : data.method === "DEBITO" ? 0.0199 : 0;
+  // Referências de cobrança só valem se vierem da equipe: o cliente não forja autorização.
+  const references = canOperateCash
+    ? { pixKey: data.pixKey, cardAuthorization: data.cardAuthorization, gatewayProvider: data.gatewayProvider, gatewayTransactionId: data.gatewayTransactionId }
+    : {};
 
   const payment = await db.transaction(async (tx) => {
+    // Serializa cobranças do mesmo alvo: sem isso, dois cliques criam dois pagamentos confirmados.
+    const lockKey = data.appointmentId ? `payment:appointment:${data.appointmentId}` : data.planId ? `payment:customer:${customerIdentity?.id}` : null;
+    if (lockKey) {
+      await tx.query(tx.raw.sql`SELECT 1 AS locked WHERE pg_advisory_xact_lock(hashtext(${lockKey})) IS NULL`
+        .returnsRow({ locked: "pg/int4@1" })
+        .build());
+      const cutoff = new Date(Date.now() - PENDING_TTL_MS);
+      await tx.orm.public.PaymentTransaction.where((row) => and(
+        row.status.eq("PENDENTE"),
+        row.createdAt.lt(cutoff),
+        data.appointmentId ? row.appointmentId.eq(data.appointmentId) : row.customerId.eq(customerIdentity?.id ?? ""),
+      )).updateAndCount({ status: "CANCELADO" });
+    }
     let gross: number;
-    let barberId: string | null = null;
-    let subscriptionPlan: { id: string; cutCredits: number; beardCredits: number; customerId: string } | null = null;
     let purchasePlanId: string | null = null;
+    let payerCustomerId: string | null = null;
     if (data.appointmentId) {
       const appointment = await tx.orm.public.Appointment.whereUnique({ id: data.appointmentId }).include("barber").include("customer").include("services").first();
       if (!appointment) {
@@ -89,7 +106,7 @@ export default defineEventHandler(async (event) => {
         return sum + priceCents * item.quantity;
       }, 0);
       gross = grossCents / 100;
-      barberId = appointment.barberId;
+      payerCustomerId = appointment.customerId;
     } else if (data.serviceIds) {
       const services = await tx.orm.public.Service.where((row) => and(row.id.in([...new Set(data.serviceIds)]), row.active.eq(true))).select("id", "price", "promoPrice").all();
       if (services.length !== new Set(data.serviceIds).size) {
@@ -119,8 +136,12 @@ export default defineEventHandler(async (event) => {
       if (activeSubscription) {
         throw createError({ statusCode: 409, statusMessage: "Você já possui uma assinatura ativa" });
       }
+      const pendingPlanPayment = await tx.orm.public.PaymentTransaction.where({ customerId: customer.id, planId: plan.id, status: "PENDENTE" }).select("id").first();
+      if (pendingPlanPayment) {
+        throw createError({ statusCode: 409, statusMessage: "Você já tem um pagamento de plano aguardando confirmação" });
+      }
       purchasePlanId = plan.id;
-      subscriptionPlan = { ...plan, customerId: customer.id };
+      payerCustomerId = customer.id;
     } else if (canOperateCash && data.grossAmount) {
       gross = Math.round(data.grossAmount * 100) / 100;
     } else {
@@ -132,8 +153,7 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, statusMessage: "Valor recebido insuficiente" });
     }
 
-    const feeCents = Math.round(grossCents * feeRate);
-    const netCents = grossCents - feeCents;
+    const { feeCents, netCents } = chargeBreakdown(grossCents, data.method, data.installments);
     const feeAmount = feeCents / 100;
     const netAmount = netCents / 100;
     const amountReceivedCents = data.method === "DINHEIRO"
@@ -150,6 +170,7 @@ export default defineEventHandler(async (event) => {
     const payment = await tx.orm.public.PaymentTransaction.create({
         appointmentId: data.appointmentId,
         planId: purchasePlanId,
+        customerId: payerCustomerId,
         method: data.method,
         status: paymentStatus,
         timing: data.timing,
@@ -159,89 +180,12 @@ export default defineEventHandler(async (event) => {
         installments: data.installments,
         amountReceived: String(amountReceived),
         changeGiven: String(changeGiven),
-        pixKey: data.pixKey,
-        cardAuthorization: data.cardAuthorization,
-        gatewayProvider: data.gatewayProvider,
-        gatewayTransactionId: data.gatewayTransactionId,
+        ...references,
         paidAt: paymentStatus === "CONFIRMADO" ? new Date() : null,
       });
 
-    if (subscriptionPlan && payment.status === "CONFIRMADO") {
-      await tx.orm.public.CustomerSubscription.where({ customerId: subscriptionPlan.customerId, active: true }).updateAndCount({ active: false });
-      await tx.orm.public.CustomerSubscription.create({
-          customerId: subscriptionPlan.customerId,
-          planId: subscriptionPlan.id,
-          remainingCredits: subscriptionPlan.cutCredits + subscriptionPlan.beardCredits,
-          startsAt: new Date(),
-          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-          active: true,
-        });
-      await tx.orm.public.Customer.whereUnique({ id: subscriptionPlan.customerId }).update({ subscriptionId: subscriptionPlan.id });
-      try {
-      await createAdminNotification({
-        type: "VIP_SUBSCRIBED",
-        title: "Nova assinatura VIP",
-        message: `Um cliente assinou o plano ${subscriptionPlan.id}.`,
-        metadata: { customerId: subscriptionPlan.customerId, planId: subscriptionPlan.id },
-      }, tx);
-    } catch (notifyErr) {
-      console.error("[CHECKOUT_NOTIFY_FAIL]", notifyErr instanceof Error ? notifyErr.message : String(notifyErr));
-    }
-    }
-
-    if (data.appointmentId && payment.status === "CONFIRMADO") {
-      const appointment = await tx.orm.public.Appointment.whereUnique({ id: data.appointmentId }).include("barber").include("customer").include("services").first();
-      if (appointment) {
-        if (!appointment.barber || !appointment.customer) {
-          throw createError({ statusCode: 409, statusMessage: "Os dados de cliente ou barbeiro do agendamento não estão disponíveis" });
-        }
-        if (appointment.status !== "CONCLUIDO") {
-          await tx.orm.public.Appointment.whereUnique({ id: appointment.id }).update({ status: "CONCLUIDO" });
-        }
-
-        const existingCommission = await tx.orm.public.CommissionRecord.where({
-              appointmentId: appointment.id,
-              barberId: appointment.barberId,
-            }).first();
-        if (!existingCommission) {
-          const rate = Number(appointment.barber.commissionRate);
-          await tx.orm.public.CommissionRecord.create({
-              appointmentId: appointment.id,
-              barberId: appointment.barberId,
-              grossAmount: String(gross),
-              commissionRate: String(rate),
-              commissionAmount: String(Math.round(grossCents * rate) / 100),
-            });
-        }
-        if (appointment.status !== "CONCLUIDO") {
-          try {
-      await createAdminNotification({
-            type: "APPOINTMENT_COMPLETED",
-            title: "Atendimento concluído",
-            message: `O atendimento de ${appointment.customer.name} foi concluído após pagamento.`,
-            metadata: { appointmentId: appointment.id, customerId: appointment.customerId },
-          }, tx);
-    } catch (notifyErr) {
-      console.error("[CHECKOUT_NOTIFY_FAIL]", notifyErr instanceof Error ? notifyErr.message : String(notifyErr));
-    }
-        }
-      }
-    }
     if (payment.status === "CONFIRMADO") {
-      try {
-      await createAdminNotification({
-        type: "PAYMENT_CONFIRMED",
-        title: "Pagamento confirmado",
-        message: `Pagamento de R$ ${gross.toFixed(2)} confirmado via ${data.method}.`,
-        metadata: {
-          paymentId: payment.id,
-          ...(data.appointmentId ? { appointmentId: data.appointmentId } : {}),
-          planId: purchasePlanId,
-        },
-      }, tx);
-    } catch (notifyErr) {
-      console.error("[CHECKOUT_NOTIFY_FAIL]", notifyErr instanceof Error ? notifyErr.message : String(notifyErr));
-    }
+      await settlePayment(tx, payment);
     }
 
     return {
