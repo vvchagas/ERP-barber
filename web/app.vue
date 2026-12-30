@@ -4,6 +4,5 @@
       <NuxtPage />
     </NuxtLayout>
     <SmartLoader />
-    <OfflineAlertModal />
   </div>
 </template>
